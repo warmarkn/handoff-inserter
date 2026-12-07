@@ -264,7 +264,30 @@ function openBed(bed) {
   $('overridePanel').hidden = !override;
   renderBed();
   show('bed');
-  $('text').focus(); // inside the tap handler, so iOS raises the keyboard
+  // Focus inside the tap handler so iOS raises the keyboard, but keep the bed number and
+  // patient line in view: iOS otherwise scrolls the page down to the textarea.
+  $('text').focus({ preventScroll: true });
+  holdTop();
+}
+
+// iOS scrolls the focused field into view as the keyboard slides up, after focus() returns.
+// Pull the page back to the top for the length of that animation; a touch by the user ends it.
+function holdTop(ms = 800) {
+  const top = () => window.scrollTo(0, 0);
+  const vv = window.visualViewport;
+  const stop = () => {
+    clearTimeout(timer);
+    window.removeEventListener('scroll', top);
+    vv?.removeEventListener('resize', top);
+    vv?.removeEventListener('scroll', top);
+    window.removeEventListener('touchstart', stop);
+  };
+  window.addEventListener('scroll', top);
+  vv?.addEventListener('resize', top);
+  vv?.addEventListener('scroll', top);
+  window.addEventListener('touchstart', stop, { passive: true });
+  const timer = setTimeout(stop, ms);
+  top();
 }
 
 function renderBed() {
