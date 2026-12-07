@@ -46,15 +46,15 @@ function save() {
   saveTimer = setTimeout(() => {
     if (!S) return;
     dbOp('readwrite', (s) => s.put({
-      name: S.name, bytes: S.bytes, entries: S.entries, drafts: S.drafts, exported: S.exported, savedAt: Date.now(),
+      name: S.name, bytes: S.bytes, entries: S.entries, drafts: S.drafts, exported: S.exported, exportName: S.exportName, savedAt: Date.now(),
     }, KEY));
   }, 250);
 }
 
 // ---------- session ----------
-async function startSession(name, bytes, entries = [], drafts = {}, exported = true) {
+async function startSession(name, bytes, entries = [], drafts = {}, exported = true, exportFile = null) {
   const { zip, doc } = await openDocx(JSZip, bytes, env);
-  const s = { name, bytes, zip, doc, entries: [], nodes: [], drafts, exported, scan: detectBeds(doc), rev: 0, blob: null };
+  const s = { name, bytes, zip, doc, entries: [], nodes: [], drafts, exported, exportName: exportFile, scan: detectBeds(doc), rev: 0, blob: null };
   if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
   for (const e of entries) {
     s.nodes.push(insertEntry(doc, s.scan, e.bed, e.line));
@@ -183,7 +183,7 @@ async function renderStart() {
     const when = new Date(saved.savedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     btn.textContent = `Resume ${saved.name} (${n} entr${n === 1 ? 'y' : 'ies'}, ${when})`;
     btn.onclick = () => run(async () => {
-      await startSession(saved.name, saved.bytes, saved.entries, saved.drafts || {}, saved.exported);
+      await startSession(saved.name, saved.bytes, saved.entries, saved.drafts || {}, saved.exported, saved.exportName || null);
       renderHome();
     });
   }
@@ -236,7 +236,8 @@ function setOverride(date, letter) {
 // ---------- export ----------
 async function exportDoc() {
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
-  const name = exportName(new Date());
+  // One name per session: re-exports replace the same file instead of piling up copies.
+  const name = S.exportName || exportName(new Date());
   const file = new File([blob], name, { type: DOCX_MIME });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -255,9 +256,13 @@ async function exportDoc() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
+  const first = !S.exportName;
+  S.exportName = name;
   S.exported = true;
   save();
-  toast(`Exported ${name}. Open it and check before relying on it.`);
+  toast(first
+    ? `Exported ${name}. Open it and check before relying on it.`
+    : `Exported ${name}. In Files, choose Replace to update it. Check it before relying on it.`);
 }
 
 // ---------- helpers ----------

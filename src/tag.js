@@ -35,9 +35,9 @@ export function fromISODate(s) {
   return new Date(y, m - 1, d);
 }
 
-// "Handoff 10-17N 2214.docx": shift date + letter, then wall-clock time.
+// "Handoff 10-17N.docx": shift date + letter. The app fixes this at a session's
+// first export and reuses it, so Save to Files offers Replace on later exports.
 export function exportName(now = new Date()) {
   const s = shiftFor(now);
-  const p = (n) => String(n).padStart(2, '0');
-  return `Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter} ${p(now.getHours())}${p(now.getMinutes())}.docx`;
+  return `Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter}.docx`;
 }
