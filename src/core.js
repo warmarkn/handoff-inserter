@@ -138,17 +138,15 @@ function stripTracked(el) {
   return el;
 }
 
-// Append a new paragraph after the block's anchor, copying its paragraph and run formatting.
-// Returns the inserted node (for undo).
-export function insertEntry(doc, scan, bed, line) {
-  const { para: anchor } = anchorFor(scan, bed);
+// A paragraph holding `line` with `src`'s paragraph and run formatting.
+function buildPara(doc, src, line) {
   const p = doc.createElementNS(W, 'w:p');
-  const pPr = childW(anchor, 'pPr');
+  const pPr = childW(src, 'pPr');
   if (pPr) p.appendChild(stripTracked(pPr.cloneNode(true)));
 
   const r = doc.createElementNS(W, 'w:r');
-  const src = firstTextRun(anchor);
-  const rPr = src && childW(src, 'rPr');
+  const run = firstTextRun(src);
+  const rPr = run && childW(run, 'rPr');
   if (rPr) r.appendChild(stripTracked(rPr.cloneNode(true)));
   line.split(/\r?\n/).forEach((part, i) => {
     if (i) r.appendChild(doc.createElementNS(W, 'w:br'));
@@ -158,13 +156,54 @@ export function insertEntry(doc, scan, bed, line) {
     r.appendChild(t);
   });
   p.appendChild(r);
+  return p;
+}
 
+// Append a new paragraph after the block's anchor, copying its paragraph and run formatting.
+// Returns the inserted node (for undo).
+export function insertEntry(doc, scan, bed, line) {
+  const { para: anchor } = anchorFor(scan, bed);
+  const p = buildPara(doc, anchor, line);
   anchor.parentNode.insertBefore(p, anchor.nextSibling);
   return p;
 }
 
 export function removeEntry(node) {
   if (node.parentNode) node.parentNode.removeChild(node);
+}
+
+// Every non-empty body paragraph of a bed's block (the bed line itself excluded), in order.
+// `index` is the paragraph's position in scan.paras.
+export function blockLines(scan, bed) {
+  const b = scan.beds.find((x) => x.bed === bed);
+  if (!b) throw new Error(`Bed ${bed} not found`);
+  const out = [];
+  for (let i = b.index + 1; i < b.end; i++) {
+    if (scan.texts[i].trim()) out.push({ index: i, para: scan.paras[i], text: scan.texts[i] });
+  }
+  return out;
+}
+
+// Replace a paragraph's text, keeping its formatting. The old node is kept for undo.
+export function replaceEntry(doc, old, line) {
+  const node = buildPara(doc, old, line);
+  old.parentNode.replaceChild(node, old);
+  return { old, node };
+}
+
+export function revertReplace({ old, node }) {
+  node.parentNode.replaceChild(old, node);
+}
+
+// Remove a paragraph, remembering where it was so undo can put it back.
+export function deleteEntry(node) {
+  const rec = { node, parent: node.parentNode, next: node.nextSibling };
+  rec.parent.removeChild(node);
+  return rec;
+}
+
+export function restoreEntry({ node, parent, next }) {
+  parent.insertBefore(node, next);
 }
 
 export async function openDocx(JSZip, data, env) {

@@ -132,7 +132,17 @@ textarea {
 .preview .prev { color: var(--muted); overflow-wrap: anywhere; }
 .preview .new { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--accent); padding-left: 8px; }
 .preview .label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 6px; }
-.added { margin: 0; padding-left: 18px; font-size: 15px; }
+.block { list-style: none; margin: 6px 0 0; padding: 0; font-size: 15px; }
+.block .line { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line); }
+.block .line:first-child { border-top: none; }
+.block .line .text { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.block .line.mine { border-left: 3px solid var(--accent); padding-left: 8px; }
+.block .line .edit { min-height: 32px; flex: none; }
+.block .editor { flex: 1; }
+.block .editor .tag { font-size: 15px; margin-bottom: 4px; }
+.block .editor textarea { min-height: 90px; font-size: 16px; }
+.block .editRow { display: flex; gap: 8px; margin-top: 6px; }
+.block .editRow button { flex: 1; }
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);

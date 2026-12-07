@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
+  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
@@ -138,4 +139,43 @@ assert t[-2].startswith('72 '), t[-2]
 print('ok')`;
   const res = execFileSync('python3', ['-c', py, fileURLToPath(out)]).toString().trim();
   assert.equal(res, 'ok');
+});
+
+test('blockLines lists every non-empty body line of the block, bed line excluded', async () => {
+  const { doc } = await load();
+  const scan = detectBeds(doc);
+  const lines = blockLines(scan, 41);
+  assert.ok(lines.length >= 2);
+  assert.equal(lines.at(-1).text, 'Plan item two');
+  assert.ok(lines.every((l) => l.text.trim() && scan.paras[l.index] === l.para));
+  assert.ok(!lines.some((l) => /^41 /.test(l.text)));
+  assert.deepEqual(blockLines(scan, 47), []);
+  assert.match(blockLines(scan, 52).at(-1).text, /table/);
+});
+
+test('replaceEntry swaps text in place, keeps formatting, and reverts exactly', async () => {
+  const { doc } = await load();
+  const a = insertEntry(doc, detectBeds(doc), 33, '10/16D Before.');
+  const before = new XMLSerializer().serializeToString(doc);
+  const rec = replaceEntry(doc, a, '10/16D After,\ntwo lines.');
+  const scan = detectBeds(doc);
+  assert.equal(anchorFor(scan, 33).para, rec.node);
+  assert.equal(paraText(rec.node), '10/16D After,\ntwo lines.');
+  assert.equal(paraText(rec.node.previousSibling), 'HPI: fake history for bed 33.');
+  assert.match(new XMLSerializer().serializeToString(rec.node), /w:ind w:left="360"/);
+  revertReplace(rec);
+  assert.equal(new XMLSerializer().serializeToString(doc), before);
+});
+
+test('deleteEntry removes a line and restoreEntry puts it back in place', async () => {
+  const { doc } = await load();
+  insertEntry(doc, detectBeds(doc), 52, '10/16D One.');
+  const two = insertEntry(doc, detectBeds(doc), 52, '10/16D Two.');
+  const one = two.previousSibling;
+  const before = new XMLSerializer().serializeToString(doc);
+  const rec = deleteEntry(one);
+  assert.equal(blockLines(detectBeds(doc), 52).at(-1).text, '10/16D Two.');
+  assert.ok(!blockLines(detectBeds(doc), 52).some((l) => l.text === '10/16D One.'));
+  restoreEntry(rec);
+  assert.equal(new XMLSerializer().serializeToString(doc), before);
 });

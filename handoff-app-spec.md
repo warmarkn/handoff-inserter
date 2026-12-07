@@ -34,7 +34,8 @@ An iPhone app-like tool (PWA) that inserts hospital course text into the correct
 ## Insertion rules
 - Insert a new paragraph at the end of the block, after the last non-empty paragraph and before the next bed paragraph (ignore trailing blank paragraphs).
 - New paragraph copies the paragraph and run formatting (font, size, spacing, indent) of the block's body text.
-- Append only: existing text is never modified or deleted.
+- Append only for older text: lines from earlier shifts are never modified or deleted.
+- Lines from the current shift can be edited or deleted: lines added or edited this session, and lines starting with the current shift tag (clock or override). This covers reopening your own export later in the same shift. The tag itself is kept; only the text after it changes. Edits keep the paragraph's formatting and can be undone.
 - Multiple entries in the same bed stack in the order entered.
 - Original file is never overwritten; the export is a new copy.
 
@@ -65,7 +66,8 @@ Tag = `M/D` + shift letter, no space between date and letter, single space befor
 - Single-column, large tap targets, one bed's entry screen at a time.
 - Bed list as a scrollable grid or list with status (updated / not updated).
 - Preview of the insertion point (the last line of the block above, the new line below).
-- Undo for the last insertion before export.
+- The bed screen lists the full text of the block, with this shift's lines marked and editable.
+- Undo for the last change (insert, edit or delete) before export.
 
 ## Privacy and safety
 - No network calls after the page loads; no analytics.

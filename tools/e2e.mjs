@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const docs = path.join(root, 'docs');
 const fixture = path.join(root, 'fixtures/synthetic-handoff.docx');
 const dl = path.join(root, 'fixtures/out/e2e');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 const server = http.createServer(async (req, res) => {
@@ -28,7 +28,7 @@ const url = `http://localhost:${server.address().port}/`;
 await rm(dl, { recursive: true, force: true });
 await mkdir(dl, { recursive: true });
 
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: process.env.CHROME_PATH ? ['--no-sandbox'] : [] });
 const problems = [];
 const check = (cond, msg) => { if (!cond) throw new Error(`FAIL: ${msg}`); console.log(`ok - ${msg}`); };
 
@@ -37,6 +37,7 @@ try {
   await page.emulate(KnownDevices['iPhone 15 Pro']);
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
+  page.on('dialog', (d) => d.accept());
   // Desktop Chrome has no file share sheet; force the download fallback.
   await page.evaluateOnNewDocument(() => { delete Navigator.prototype.canShare; });
   const cdp = await page.createCDPSession();
@@ -68,6 +69,20 @@ try {
   await page.waitForSelector('#home:not([hidden])');
   check(await page.$$eval('#grid .bed.done', (e) => e.length) === 1, 'bed 33 marked updated');
 
+  // Reopen bed 33: the whole block is listed and only this session's line is editable.
+  const blockText = () => page.$$eval('#block .line .text', (els) => els.map((e) => e.textContent));
+  await tapBed(33);
+  const lines = await blockText();
+  check(lines.length >= 2 && lines.at(-2) === 'HPI: fake history for bed 33.' && lines.at(-1).endsWith(' Extubated, tolerating RA.'), `full block shown (${lines.length} lines)`);
+  check(await page.$$eval('#block .line .edit', (e) => e.length) === 1, 'only the new line has Edit');
+  await page.tap('#block .line.mine .edit');
+  await page.$eval('#block .editText', (e) => { e.value = ''; });
+  await page.type('#block .editText', 'Extubated, on 2L NC.');
+  await page.$$eval('#block .editRow button', (bs) => bs.find((b) => b.textContent === 'Save').click());
+  check((await blockText()).at(-1).endsWith(' Extubated, on 2L NC.'), 'edited line shown in block');
+  check(!(await blockText()).some((t) => t.includes('tolerating RA')), 'old text replaced, not duplicated');
+  await page.tap('#back');
+
   // Override tag for a backfill on bed 72 (last paragraph).
   await tapBed(72);
   await page.tap('#tagEdit');
@@ -93,10 +108,13 @@ try {
   await new Promise((r) => setTimeout(r, 600));
   await page.reload();
   await page.waitForSelector('#resume:not([hidden])');
-  check(/Resume synthetic-handoff\.docx \(2 entries/.test(await page.$eval('#resume', (e) => e.textContent)), 'resume offered with 2 entries');
+  check(/Resume synthetic-handoff\.docx \(3 changes/.test(await page.$eval('#resume', (e) => e.textContent)), 'resume offered with 3 changes');
   await page.tap('#resume');
   await page.waitForSelector('#grid .bed');
   check(await page.$$eval('#grid .bed.done', (e) => e.length) === 2, 'resume restored 2 updated beds');
+  await tapBed(33);
+  check((await blockText()).at(-1).endsWith(' Extubated, on 2L NC.'), 'resume replayed the edit');
+  await page.tap('#back');
   await tapBed(45);
   check(await page.$eval('#text', (e) => e.value) === 'draft text', 'draft restored');
   await page.tap('#back');
@@ -114,7 +132,8 @@ try {
 import sys, docx
 d = docx.Document(sys.argv[1])
 t = [p.text for p in d.paragraphs]
-i = next(i for i, x in enumerate(t) if x.endswith(' Extubated, tolerating RA.'))
+assert not any('tolerating RA' in x for x in t)
+i = next(i for i, x in enumerate(t) if x.endswith(' Extubated, on 2L NC.'))
 assert t[i-1] == 'HPI: fake history for bed 33.', t[i-1]
 assert t[-1] == '10/6N Backfilled note.', t[-1]
 cells = [p.text for tb in d.tables for r in tb.rows for c in r.cells for p in c.paragraphs]
@@ -129,6 +148,41 @@ print('ok')`;
   await page.tap('#clearAll');
   await page.waitForSelector('#start:not([hidden])');
   check(await page.$eval('#resume', (e) => e.hidden), 'clear all removes saved session');
+
+  // Later in the shift: reopen the exported copy. Lines tagged with this shift are editable;
+  // the backfilled 10/6N line (not this shift, not this session) is read-only.
+  await (await page.$('#file')).uploadFile(path.join(dl, file));
+  await page.waitForSelector('#grid .bed');
+  check(await page.$eval('#grid .bed[data-bed="33"]', (e) => e.classList.contains('done')), 'reopened export: bed 33 shows updated');
+  check(!(await page.$eval('#grid .bed[data-bed="72"]', (e) => e.classList.contains('done'))), 'reopened export: older-tag bed 72 not counted');
+  await tapBed(72);
+  check(await page.$$eval('#block .line .edit', (e) => e.length) === 0, 'older-shift line is read-only');
+  await page.tap('#back');
+  await tapBed(33);
+  await page.tap('#block .line.mine .edit');
+  await page.$eval('#block .editText', (e) => { e.value = ''; });
+  await page.type('#block .editText', 'Extubated, on RA.');
+  await page.$$eval('#block .editRow button', (bs) => bs.find((b) => b.textContent === 'Save').click());
+  await page.tap('#back');
+  await rm(path.join(dl, file));
+  await new Promise((r) => setTimeout(r, 300));
+  await page.tap('#export');
+  let file2;
+  for (let i = 0; i < 50 && !file2; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    file2 = (await readdir(dl)).find((f) => f.endsWith('.docx'));
+  }
+  check(file2 === file, `re-export of reopened copy keeps the shift name "${file2}"`);
+  const py2 = `
+import sys, docx
+d = docx.Document(sys.argv[1])
+t = [p.text for p in d.paragraphs]
+assert not any('2L NC' in x for x in t)
+i = next(i for i, x in enumerate(t) if x.endswith(' Extubated, on RA.'))
+assert t[i-1] == 'HPI: fake history for bed 33.', t[i-1]
+assert t[-1] == '10/6N Backfilled note.', t[-1]
+print('ok')`;
+  check(execFileSync('python3', ['-c', py2, path.join(dl, file2)]).toString().trim() === 'ok', 'edit of earlier export verified with python-docx');
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {
