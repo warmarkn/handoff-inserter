@@ -60,6 +60,9 @@ try {
   };
 
   await tapBed(33);
+  await new Promise((r) => setTimeout(r, 300));
+  check(await page.evaluate(() => window.scrollY === 0 && document.getElementById('bedTitle').getBoundingClientRect().top >= 0),
+    'opening a bed keeps the bed title in view');
   await page.waitForSelector('#bed:not([hidden])');
   check(await page.$eval('#prevLine', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'preview shows last body line');
   await page.type('#text', 'Extubated, tolerating RA.');
