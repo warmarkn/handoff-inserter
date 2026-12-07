@@ -77,9 +77,11 @@
   <textarea id="text" placeholder="Type or tap the mic on the keyboard to dictate" autocapitalize="sentences"></textarea>
   <button id="insert" class="big primary" style="margin-top:10px" disabled>Insert</button>
 
-  <div class="card" id="addedCard" hidden>
-    <div class="label note">Added this session</div>
-    <ol class="added" id="added"></ol>
+  <div class="card">
+    <div class="label note">All text for this bed</div>
+    <p class="note" id="blockEmpty" hidden>Nothing under the bed line yet.</p>
+    <ol class="block" id="block"></ol>
+    <p class="note" style="margin:8px 0 0">Lines from this shift (marked) can be edited or deleted. Older lines are read-only.</p>
   </div>
 </section>
 

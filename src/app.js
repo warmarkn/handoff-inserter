@@ -1,13 +1,22 @@
-import { openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, DOCX_MIME } from './core.js';
+import {
+  openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, DOCX_MIME,
+} from './core.js';
 import { shiftFor, formatTag, toISODate, fromISODate, exportName } from './tag.js';
 /* global JSZip */
 
 const env = { DOMParser, XMLSerializer };
 const $ = (id) => document.getElementById(id);
 
-// Session: original bytes + the entries replayed onto them. `nodes` parallels `entries` for undo.
+// Session: original bytes + the ops replayed onto them, oldest first. An op is
+//   { kind: 'add', bed, line }                 new paragraph at the end of the block
+//   { kind: 'edit', bed, index, prev, line }   replace paragraph `index` (in scan.paras)
+//   { kind: 'delete', bed, index, prev }       remove paragraph `index`
+// Replay is deterministic, so `index` finds the same paragraph again on resume.
+// `undos` parallels `ops`. `mine` holds paragraphs added or edited this session.
 let S = null;
 let currentBed = null;
+let editing = null; // { index, body } while a line on the bed screen is being edited
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
 
 // ---------- persistence (IndexedDB) ----------
@@ -46,23 +55,60 @@ function save() {
   saveTimer = setTimeout(() => {
     if (!S) return;
     dbOp('readwrite', (s) => s.put({
-      name: S.name, bytes: S.bytes, entries: S.entries, drafts: S.drafts, exported: S.exported, exportName: S.exportName, savedAt: Date.now(),
+      name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, exportName: S.exportName, savedAt: Date.now(),
     }, KEY));
   }, 250);
 }
 
 // ---------- session ----------
-async function startSession(name, bytes, entries = [], drafts = {}, exported = true, exportFile = null) {
+async function startSession(name, bytes, ops = [], drafts = {}, exported = true, exportFile = null) {
   const { zip, doc } = await openDocx(JSZip, bytes, env);
-  const s = { name, bytes, zip, doc, entries: [], nodes: [], drafts, exported, exportName: exportFile, scan: detectBeds(doc), rev: 0, blob: null };
+  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts, exported, exportName: exportFile, scan: detectBeds(doc), rev: 0, blob: null };
   if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
-  for (const e of entries) {
-    s.nodes.push(insertEntry(doc, s.scan, e.bed, e.line));
-    s.entries.push(e);
-    s.scan = detectBeds(doc);
+  for (const op of ops) {
+    // Sessions saved before edits existed stored plain { bed, line } entries.
+    const o = op.kind ? op : { kind: 'add', bed: op.bed, line: op.line };
+    s.undos.push(applyOp(s, o));
+    s.ops.push(o);
   }
   S = s;
   changed();
+}
+
+function applyOp(s, op) {
+  let rec;
+  if (op.kind === 'add') {
+    const node = insertEntry(s.doc, s.scan, op.bed, op.line);
+    s.mine.add(node);
+    rec = { node };
+  } else {
+    const old = s.scan.paras[op.index];
+    if (!old || paraText(old) !== op.prev) throw new Error(`Saved edit to bed ${op.bed} no longer matches the document.`);
+    const wasMine = s.mine.delete(old);
+    if (op.kind === 'edit') {
+      rec = { ...replaceEntry(s.doc, old, op.line), wasMine };
+      s.mine.add(rec.node);
+    } else {
+      rec = { ...deleteEntry(old), wasMine };
+    }
+  }
+  s.scan = detectBeds(s.doc);
+  return rec;
+}
+
+function revertOp(s, op, rec) {
+  if (op.kind === 'add') {
+    removeEntry(rec.node);
+    s.mine.delete(rec.node);
+  } else if (op.kind === 'edit') {
+    revertReplace(rec);
+    s.mine.delete(rec.node);
+    if (rec.wasMine) s.mine.add(rec.old);
+  } else {
+    restoreEntry(rec);
+    if (rec.wasMine) s.mine.add(rec.node);
+  }
+  s.scan = detectBeds(s.doc);
 }
 
 // Export blob is prebuilt after every change so the Export tap can call
@@ -74,28 +120,46 @@ function changed() {
   save();
 }
 
-function addEntry(bed, line) {
-  S.nodes.push(insertEntry(S.doc, S.scan, bed, line));
-  S.entries.push({ bed, line });
-  S.scan = detectBeds(S.doc);
+function doOp(op) {
+  S.undos.push(applyOp(S, op));
+  S.ops.push(op);
   S.exported = false;
-  delete S.drafts[bed];
   changed();
+}
+
+function addEntry(bed, line) {
+  doOp({ kind: 'add', bed, line });
+  delete S.drafts[bed];
 }
 
 function undoLast() {
-  const node = S.nodes.pop();
-  const e = S.entries.pop();
-  if (!node) return;
-  removeEntry(node);
-  S.scan = detectBeds(S.doc);
-  S.exported = S.entries.length === 0;
+  const op = S.ops.pop();
+  const rec = S.undos.pop();
+  if (!op) return;
+  revertOp(S, op, rec);
+  S.exported = S.ops.length === 0;
   changed();
-  toast(`Removed from bed ${e.bed}: ${e.line}`);
+  const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
+  toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
 
-function entriesFor(bed) {
-  return S.entries.filter((e) => e.bed === bed);
+// Lines of this shift: added or edited this session, or starting with this shift's tag
+// (the clock's, or the override's while backfilling). Only these can be edited, so a
+// reopened export from earlier in the shift is editable and older notes are not.
+function shiftTags() {
+  const clock = shiftFor(new Date());
+  const tags = [formatTag(clock.date, clock.letter)];
+  if (override) tags.push(formatTag(override.date, override.letter));
+  return tags;
+}
+
+function isMine(line, tags = shiftTags()) {
+  return S.mine.has(line.para) || tags.some((t) => line.text.startsWith(`${t} `));
+}
+
+function ownLines(bed) {
+  const tags = shiftTags();
+  return blockLines(S.scan, bed).filter((l) => isMine(l, tags));
 }
 
 // ---------- tag ----------
@@ -124,7 +188,7 @@ function renderHome() {
 
   $('filename').textContent = S.name;
   const beds = S.scan.beds.map((b) => b.bed);
-  const done = beds.filter((b) => entriesFor(b).length).length;
+  const done = beds.filter((b) => ownLines(b).length).length;
   $('summary').innerHTML = '';
   $('summary').append(
     pill('done', `${done} updated`),
@@ -135,7 +199,7 @@ function renderHome() {
   const grid = $('grid');
   grid.innerHTML = '';
   for (const b of beds) {
-    const n = entriesFor(b).length;
+    const n = ownLines(b).length;
     const btn = document.createElement('button');
     btn.className = 'bed' + (n ? ' done' : '');
     btn.textContent = b;
@@ -160,10 +224,10 @@ function renderHome() {
     $('missingChips').append(c);
   }
 
-  const last = S.entries[S.entries.length - 1];
+  const last = S.ops[S.ops.length - 1];
   $('undo').disabled = !last;
   $('undo').textContent = last ? `Undo (bed ${last.bed})` : 'Undo';
-  $('export').disabled = !S.entries.length;
+  $('export').disabled = !S.ops.length;
   show('home');
 }
 
@@ -179,11 +243,11 @@ async function renderStart() {
   const btn = $('resume');
   btn.hidden = !saved;
   if (saved) {
-    const n = saved.entries.length;
+    const n = (saved.ops || saved.entries).length;
     const when = new Date(saved.savedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    btn.textContent = `Resume ${saved.name} (${n} entr${n === 1 ? 'y' : 'ies'}, ${when})`;
+    btn.textContent = `Resume ${saved.name} (${n} change${n === 1 ? '' : 's'}, ${when})`;
     btn.onclick = () => run(async () => {
-      await startSession(saved.name, saved.bytes, saved.entries, saved.drafts || {}, saved.exported, saved.exportName || null);
+      await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported, saved.exportName || null);
       renderHome();
     });
   }
@@ -192,6 +256,7 @@ async function renderStart() {
 // ---------- UI: bed ----------
 function openBed(bed) {
   currentBed = bed;
+  editing = null;
   const b = S.scan.beds.find((x) => x.bed === bed);
   $('bedTitle').textContent = `Bed ${bed}`;
   $('bedLine').textContent = paraText(b.para);
@@ -203,6 +268,11 @@ function openBed(bed) {
 }
 
 function renderBed() {
+  renderPreview();
+  renderBlock();
+}
+
+function renderPreview() {
   const tag = currentTag();
   $('tag').textContent = tag;
   $('tag').classList.toggle('override', !!override);
@@ -217,15 +287,97 @@ function renderBed() {
   const text = $('text').value.trim();
   $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
   $('insert').disabled = !text;
+}
 
-  const list = entriesFor(currentBed);
-  $('addedCard').hidden = !list.length;
-  $('added').innerHTML = '';
-  for (const e of list) {
+const TAG_RE = /^(\d{1,2}\/\d{1,2}[DN]) ([\s\S]*)$/;
+
+// The whole block. This shift's lines carry an Edit button; one at a time opens inline.
+function renderBlock() {
+  const list = $('block');
+  list.innerHTML = '';
+  const lines = blockLines(S.scan, currentBed);
+  const tags = shiftTags();
+  $('blockEmpty').hidden = lines.length > 0;
+  for (const l of lines) {
     const li = document.createElement('li');
-    li.textContent = e.line;
-    $('added').append(li);
+    const mine = isMine(l, tags);
+    li.className = 'line' + (mine ? ' mine' : '');
+    if (editing && editing.index === l.index) {
+      li.append(editor(l));
+    } else {
+      const span = document.createElement('span');
+      span.className = 'text';
+      span.textContent = l.text;
+      li.append(span);
+      if (mine) {
+        const b = document.createElement('button');
+        b.className = 'link edit';
+        b.textContent = 'Edit';
+        b.setAttribute('aria-label', `Edit: ${l.text}`);
+        b.onclick = () => {
+          const m = TAG_RE.exec(l.text);
+          editing = { index: l.index, body: m ? m[2] : l.text };
+          renderBlock();
+          const ta = list.querySelector('textarea');
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        };
+        li.append(b);
+      }
+    }
+    list.append(li);
   }
+}
+
+function editor(l) {
+  const m = TAG_RE.exec(l.text);
+  const tag = m ? m[1] : '';
+  const box = document.createElement('div');
+  box.className = 'editor';
+  if (tag) {
+    const t = document.createElement('div');
+    t.className = 'tag';
+    t.textContent = tag;
+    box.append(t);
+  }
+  const ta = document.createElement('textarea');
+  ta.className = 'editText';
+  ta.value = editing.body;
+  ta.setAttribute('autocapitalize', 'sentences');
+  const save = button('Save', 'primary');
+  const del = button('Delete');
+  const cancel = button('Cancel');
+  const sync = () => { save.disabled = !ta.value.trim() || ta.value.trim() === (m ? m[2] : l.text).trim(); };
+  ta.oninput = () => { editing.body = ta.value; sync(); };
+  sync();
+  save.onclick = () => {
+    const body = ta.value.trim();
+    const line = tag ? `${tag} ${body}` : body;
+    doOp({ kind: 'edit', bed: currentBed, index: l.index, prev: l.text, line });
+    editing = null;
+    toast(`Edited bed ${currentBed}`);
+    renderBed();
+  };
+  del.onclick = () => {
+    if (!confirm(`Delete this line from bed ${currentBed}?\n\n${l.text}`)) return;
+    doOp({ kind: 'delete', bed: currentBed, index: l.index, prev: l.text });
+    editing = null;
+    toast(`Deleted from bed ${currentBed}`);
+    renderBed();
+  };
+  cancel.onclick = () => { editing = null; renderBlock(); };
+  const row = document.createElement('div');
+  row.className = 'editRow';
+  row.append(save, del, cancel);
+  box.append(ta, row);
+  return box;
+}
+
+function button(text, cls = '') {
+  const b = document.createElement('button');
+  b.textContent = text;
+  if (cls) b.className = cls;
+  return b;
 }
 
 function setOverride(date, letter) {
@@ -320,7 +472,7 @@ $('text').oninput = () => {
   const v = $('text').value;
   if (v.trim()) S.drafts[currentBed] = v; else delete S.drafts[currentBed];
   save();
-  renderBed();
+  renderPreview();
 };
 $('insert').onclick = () => {
   const text = $('text').value.trim();
@@ -338,7 +490,7 @@ $('ovDate').onchange = () => {
 };
 $('ovD').onclick = () => setOverride(currentShift().date, 'D');
 $('ovN').onclick = () => setOverride(currentShift().date, 'N');
-$('ovReset').onclick = () => { override = null; $('overridePanel').hidden = true; renderBed(); };
+$('ovReset').onclick = () => { override = null; editing = null; $('overridePanel').hidden = true; renderBed(); };
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

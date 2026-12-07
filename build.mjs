@@ -4,11 +4,14 @@ import { createHash } from 'node:crypto';
 
 const read = (p) => readFile(new URL(p, import.meta.url), 'utf8');
 
+// `import ... from '...';`, including imports that span several lines.
+const IMPORT_RE = /^import\b[^;]*;/gm;
+
 // Turn an ES module into a scoped block: `const { a, b } = (() => { ...; return { a, b }; })();`
 function inlineModule(src) {
   const names = [];
   const body = src
-    .replace(/^import .*$/gm, '')
+    .replace(IMPORT_RE, '')
     .replace(/^export \{([^}]+)\};?$/gm, (_, list) => { names.push(...list.split(',').map((s) => s.trim())); return ''; })
     .replace(/^export (async function|function|const|let) (\w+)/gm, (_, kw, name) => { names.push(name); return `${kw} ${name}`; });
   return `const { ${names.join(', ')} } = (() => {\n${body}\nreturn { ${names.join(', ')} };\n})();`;
@@ -29,7 +32,7 @@ const js = [
   '"use strict";',
   inlineModule(tag),
   inlineModule(core),
-  `(() => {\n${app.replace(/^import .*$/gm, '')}\n})();`,
+  `(() => {\n${app.replace(IMPORT_RE, '')}\n})();`,
 ].join('\n');
 
 // Literal "</script" inside the inlined code would close the tag early.
