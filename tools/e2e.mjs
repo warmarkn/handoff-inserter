@@ -108,7 +108,7 @@ try {
     await new Promise((r) => setTimeout(r, 100));
     file = (await readdir(dl)).find((f) => f.endsWith('.docx'));
   }
-  check(file && /^Handoff \d{1,2}-\d{1,2}[DN] \d{4}\.docx$/.test(file), `exported "${file}"`);
+  check(file && /^Handoff \d{1,2}-\d{1,2}[DN]\.docx$/.test(file), `exported "${file}"`);
 
   const py = `
 import sys, docx
@@ -121,6 +121,10 @@ cells = [p.text for tb in d.tables for r in tb.rows for c in r.cells for p in c.
 assert not any('Will be undone' in x for x in cells)
 print('ok')`;
   check(execFileSync('python3', ['-c', py, path.join(dl, file)]).toString().trim() === 'ok', 'exported docx verified with python-docx');
+
+  await page.tap('#export');
+  await page.waitForFunction((n) => document.getElementById('toast').textContent.includes(`Exported ${n}. In Files, choose Replace`), {}, file);
+  check(true, 're-export reuses the session file name');
 
   await page.tap('#clearAll');
   await page.waitForSelector('#start:not([hidden])');

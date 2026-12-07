@@ -10,7 +10,8 @@ Everything runs on the phone. There are no network calls (a CSP `connect-src 'no
 3. **Tap a bed.** The keyboard comes up; tap its mic to dictate. The preview shows the block's last line and your new line under it. Tap **Insert**.
 4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red.
 5. **Tap Export.** In the share sheet, choose **Save to Files** (same OneDrive folder) or **Word**.
-   - The copy is named like `Handoff 10-17N 2214.docx`, so it never overwrites anything. The original is never changed.
+   - The copy is named for the shift, like `Handoff 10-17N.docx`. Every export in the same session uses that name, so when you export again and save to the same folder, choose **Replace** and you keep one up-to-date file. The original is never changed.
+   - Opening a different document starts a new session and a new name. If you open **Word** instead of **Save to Files**, Word makes its own copy each time.
 6. **Open the export and check it** before relying on it. Then tap **Clear all**.
 
 **Tag.** The tag comes from the clock:

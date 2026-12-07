@@ -32,6 +32,6 @@ test('ISO date round trip', () => {
 });
 
 test('export name uses shift date and wall clock', () => {
-  assert.equal(exportName(at(2026, 10, 17, 22, 14)), 'Handoff 10-17N 2214.docx');
-  assert.equal(exportName(at(2026, 11, 1, 3, 5)), 'Handoff 10-31N 0305.docx');
+  assert.equal(exportName(at(2026, 10, 17, 22, 14)), 'Handoff 10-17N.docx');
+  assert.equal(exportName(at(2026, 11, 1, 3, 5)), 'Handoff 10-31N.docx');
 });
