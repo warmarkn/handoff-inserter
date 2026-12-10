@@ -1,6 +1,6 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
-  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, DOCX_MIME,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
 import { shiftFor, formatTag, toISODate, fromISODate } from './tag.js';
 /* global JSZip */
@@ -18,6 +18,18 @@ let S = null;
 let currentBed = null;
 let editing = null; // { index, body } while a line on the bed screen is being edited
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
+
+// Bed numbers outside 31–72 that the user added. Kept on the phone (numbers only, no PHI)
+// so the same beds are found again when the document is reopened on a later shift.
+const LS_EXTRA = 'handoff.extraBeds';
+const extraBeds = () => new Set(readLS(LS_EXTRA, []));
+function rememberBed(bed) {
+  if (bed >= BED_MIN && bed <= BED_MAX) return;
+  const e = extraBeds();
+  e.add(bed);
+  writeLS(LS_EXTRA, [...e].sort((a, b) => a - b));
+}
+const scanDoc = (doc) => detectBeds(doc, extraBeds());
 
 // ---------- persistence (IndexedDB) ----------
 const DB_NAME = 'handoff', STORE = 'session', KEY = 'current';
@@ -63,7 +75,7 @@ function save() {
 // ---------- session ----------
 async function startSession(name, bytes, ops = [], drafts = {}, exported = true) {
   const { zip, doc } = await openDocx(JSZip, bytes, env);
-  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts, exported, scan: detectBeds(doc), rev: 0, blob: null };
+  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts, exported, scan: scanDoc(doc), rev: 0, blob: null };
   if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
   for (const op of ops) {
     // Sessions saved before edits existed stored plain { bed, line } entries.
@@ -75,10 +87,48 @@ async function startSession(name, bytes, ops = [], drafts = {}, exported = true)
   changed();
 }
 
+// Put this session's changes on top of a newer copy of the document (someone else may have
+// edited the shared file since it was opened). Changes the newer copy already has, from an
+// earlier export, are skipped; changes that no longer fit are reported, not guessed at.
+async function rebase(name, bytes) {
+  const old = S;
+  const { zip, doc } = await openDocx(JSZip, bytes, env);
+  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts: old.drafts, exported: true, scan: scanDoc(doc), rev: 0, blob: null };
+  if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
+  const used = new Set();
+  const failed = [];
+  let present = 0;
+  for (const op of old.ops) {
+    const r = resolveOp(s.scan, op, used);
+    if (r.status === 'apply') {
+      const rec = applyOp(s, r.op);
+      if (r.op.kind === 'add' || r.op.kind === 'bed') used.add(rec.node);
+      s.undos.push(rec);
+      s.ops.push(r.op);
+    } else if (r.status === 'present') {
+      if (r.para) s.mine.add(r.para);
+      present++;
+    } else {
+      failed.push(`${r.reason}: ${op.line || op.prev}`);
+    }
+  }
+  s.exported = s.ops.length === 0;
+  S = s;
+  editing = null;
+  changed();
+  const n = s.ops.length;
+  const parts = [`Loaded the newest ${name}.`];
+  parts.push(n ? `Put back ${n} change${n === 1 ? '' : 's'} of yours.` : 'All your changes are already in it.');
+  if (present && n) parts.push(`${present} ${present === 1 ? 'was' : 'were'} already in it.`);
+  S.notice = failed.length ? { text: `${parts.join(' ')} These could not be put back, so redo them by hand:`, items: failed } : null;
+  toast(parts.join(' '));
+}
+
 function applyOp(s, op) {
   let rec;
-  if (op.kind === 'add') {
-    const node = insertEntry(s.doc, s.scan, op.bed, op.line);
+  if (op.kind === 'add' || op.kind === 'bed') {
+    if (op.kind === 'bed') rememberBed(op.bed);
+    const node = (op.kind === 'bed' ? insertBed : insertEntry)(s.doc, s.scan, op.bed, op.line);
     s.mine.add(node);
     rec = { node };
   } else {
@@ -92,12 +142,12 @@ function applyOp(s, op) {
       rec = { ...deleteEntry(old), wasMine };
     }
   }
-  s.scan = detectBeds(s.doc);
+  s.scan = scanDoc(s.doc);
   return rec;
 }
 
 function revertOp(s, op, rec) {
-  if (op.kind === 'add') {
+  if (op.kind === 'add' || op.kind === 'bed') {
     removeEntry(rec.node);
     s.mine.delete(rec.node);
   } else if (op.kind === 'edit') {
@@ -108,7 +158,7 @@ function revertOp(s, op, rec) {
     restoreEntry(rec);
     if (rec.wasMine) s.mine.add(rec.node);
   }
-  s.scan = detectBeds(s.doc);
+  s.scan = scanDoc(s.doc);
 }
 
 // Export blob is prebuilt after every change so the Export tap can call
@@ -139,6 +189,7 @@ function undoLast() {
   revertOp(S, op, rec);
   S.exported = S.ops.length === 0;
   changed();
+  if (op.kind === 'bed') { toast(`Removed new bed ${op.bed}`); return; }
   const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
@@ -157,9 +208,63 @@ function isMine(line, tags = shiftTags()) {
   return S.mine.has(line.para) || tags.some((t) => line.text.startsWith(`${t} `));
 }
 
-function ownLines(bed) {
-  const tags = shiftTags();
+function ownLines(bed, tags = shiftTags()) {
   return blockLines(S.scan, bed).filter((l) => isMine(l, tags));
+}
+
+// Beds marked empty for a shift: { bed: clock tag when marked }. Only bed numbers, no PHI,
+// so localStorage. A mark lapses when the shift changes.
+const LS_EMPTY = 'handoff.empty', LS_PHRASES = 'handoff.phrases';
+function readLS(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function writeLS(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('storage', e); }
+}
+const clockTag = () => { const c = shiftFor(new Date()); return formatTag(c.date, c.letter); };
+// Same storage for "seen" (you've seen the patient this shift). Seen is separate from
+// updated: it never touches the Word file and doesn't change the amber/green state.
+const LS_SEEN = 'handoff.seen';
+const marked = (key, bed) => readLS(key, {})[bed] === clockTag();
+function setMarked(key, bed, on) {
+  const now = clockTag();
+  const e = Object.fromEntries(Object.entries(readLS(key, {})).filter(([, t]) => t === now));
+  if (on) e[bed] = now; else delete e[bed];
+  writeLS(key, e);
+}
+const isEmptyBed = (bed) => marked(LS_EMPTY, bed);
+const setEmptyBed = (bed, on) => setMarked(LS_EMPTY, bed, on);
+const isSeen = (bed) => marked(LS_SEEN, bed);
+const setSeen = (bed, on) => setMarked(LS_SEEN, bed, on);
+// Note status for the shift: 'pended', 'signed' or null. Phone only, like seen.
+const LS_PENDED = 'handoff.pended', LS_SIGNED = 'handoff.signed';
+const noteStatus = (bed) => (marked(LS_SIGNED, bed) ? 'signed' : marked(LS_PENDED, bed) ? 'pended' : null);
+function setNote(bed, v) {
+  setMarked(LS_PENDED, bed, v === 'pended');
+  setMarked(LS_SIGNED, bed, v === 'signed');
+}
+
+// 'done' (has a line from this shift), 'empty' (marked empty) or 'todo'.
+function bedStatus(bed, tags = shiftTags()) {
+  if (ownLines(bed, tags).length) return 'done';
+  return isEmptyBed(bed) ? 'empty' : 'todo';
+}
+
+// Next bed after `from` (wrapping) that still needs an entry, or null.
+function nextTodo(from) {
+  const beds = S.scan.beds.map((b) => b.bed);
+  const tags = shiftTags();
+  const at = beds.indexOf(from);
+  for (let k = 1; k < beds.length; k++) {
+    const b = beds[(at + k) % beds.length];
+    if (bedStatus(b, tags) === 'todo') return b;
+  }
+  return null;
+}
+
+function adjacentBed(from, step) {
+  const beds = S.scan.beds.map((b) => b.bed);
+  return beds[beds.indexOf(from) + step] ?? null;
 }
 
 // ---------- tag ----------
@@ -176,6 +281,7 @@ function currentTag() {
 function show(screen) {
   $('home').hidden = screen !== 'home';
   $('bed').hidden = screen !== 'bed';
+  $('review').hidden = screen !== 'review';
   $('homeBar').hidden = screen !== 'home' || !S;
   window.scrollTo(0, 0);
 }
@@ -188,40 +294,78 @@ function renderHome() {
 
   $('filename').textContent = S.name;
   const beds = S.scan.beds.map((b) => b.bed);
-  const done = beds.filter((b) => ownLines(b).length).length;
+  const tags = shiftTags();
+  const status = Object.fromEntries(beds.map((b) => [b, bedStatus(b, tags)]));
+  const count = (k) => beds.filter((b) => status[b] === k).length;
   $('summary').innerHTML = '';
   $('summary').append(
-    pill('done', `${done} updated`),
-    pill('todo', `${beds.length - done} not updated`),
+    pill('done', `${count('done')} updated`),
+    pill('todo', `${count('todo')} not updated`),
   );
+  if (count('empty')) $('summary').append(pill('empty', `${count('empty')} empty`));
+  const seen = beds.filter(isSeen).length;
+  if (seen) $('summary').append(pill('seen', `${seen} seen`));
+  const notes = beds.map(noteStatus);
+  const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
+  if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
+  if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
   if (S.scan.missing.length) $('summary').append(pill('miss', `${S.scan.missing.length} missing`));
 
   const grid = $('grid');
   grid.innerHTML = '';
   for (const b of beds) {
-    const n = ownLines(b).length;
+    const n = ownLines(b, tags).length;
+    const st = status[b];
     const btn = document.createElement('button');
-    btn.className = 'bed' + (n ? ' done' : '');
+    btn.className = 'bed' + (st === 'todo' ? '' : ` ${st}`);
     btn.textContent = b;
     btn.dataset.bed = b;
-    btn.setAttribute('aria-label', `Bed ${b}, ${n ? `${n} entr${n > 1 ? 'ies' : 'y'}` : 'not updated'}`);
-    if (n) {
+    const seenB = isSeen(b);
+    const note = noteStatus(b);
+    btn.setAttribute('aria-label', `Bed ${b}, ${n ? `${n} entr${n > 1 ? 'ies' : 'y'}` : st === 'empty' ? 'empty' : 'not updated'}${seenB ? ', seen' : ''}${note ? `, note ${note}` : ''}`);
+    if (note) {
+      const nm = document.createElement('span');
+      nm.className = `notemark ${note}`;
+      nm.textContent = note === 'signed' ? 'S' : 'P';
+      nm.title = `Note ${note}`;
+      btn.append(nm);
+    }
+    if (seenB) {
+      btn.classList.add('seen');
+      const eye = document.createElement('span');
+      eye.className = 'seenmark';
+      eye.textContent = 'seen';
+      btn.append(eye);
+    }
+    if (st !== 'todo') {
       const m = document.createElement('span');
       m.className = 'mark';
-      m.textContent = n > 1 ? `✓${n}` : '✓';
+      m.textContent = st === 'empty' ? 'empty' : n > 1 ? `✓${n}` : '✓';
       btn.append(m);
     }
-    btn.onclick = () => openBed(b);
+    longPress(btn, () => openBedMenu(b));
+    btn.onclick = () => { if (!btn.dataset.held) openBed(b); delete btn.dataset.held; };
     grid.append(btn);
   }
 
   $('missing').hidden = !S.scan.missing.length;
   $('missingChips').innerHTML = '';
   for (const m of S.scan.missing) {
-    const c = document.createElement('span');
-    c.className = 'chip';
-    c.textContent = m;
+    const c = button(String(m), 'chip');
+    c.setAttribute('aria-label', `Add a patient in bed ${m}`);
+    c.onclick = () => openAddBed(m);
     $('missingChips').append(c);
+  }
+
+  $('notice').hidden = !S.notice;
+  if (S.notice) {
+    $('noticeText').textContent = S.notice.text;
+    $('noticeItems').innerHTML = '';
+    for (const t of S.notice.items) {
+      const li = document.createElement('li');
+      li.textContent = t;
+      $('noticeItems').append(li);
+    }
   }
 
   const last = S.ops[S.ops.length - 1];
@@ -230,6 +374,36 @@ function renderHome() {
   $('export').disabled = !S.ops.length;
   show('home');
 }
+
+// Hold a bed in the grid (or right-click) for its menu. The click that follows a hold is ignored.
+function longPress(el, fn, ms = 500) {
+  let timer = null;
+  const cancel = () => clearTimeout(timer);
+  el.addEventListener('touchstart', () => {
+    delete el.dataset.held;
+    timer = setTimeout(() => { el.dataset.held = '1'; fn(); }, ms);
+  }, { passive: true });
+  el.addEventListener('touchmove', cancel, { passive: true });
+  el.addEventListener('touchend', cancel);
+  el.addEventListener('touchcancel', cancel);
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!el.dataset.held) fn(); el.dataset.held = '1'; });
+}
+
+let menuBed = null;
+function openBedMenu(bed) {
+  menuBed = bed;
+  $('menuTitle').textContent = `Bed ${bed}`;
+  $('menuSeen').textContent = isSeen(bed) ? 'Not seen yet' : 'Seen';
+  $('menuEmpty').textContent = isEmptyBed(bed) ? 'Not empty' : 'Empty this shift';
+  const note = noteStatus(bed);
+  $('menuPended').textContent = note === 'pended' ? '✓ Note pended (tap to clear)' : 'Note pended';
+  $('menuSigned').textContent = note === 'signed' ? '✓ Note signed (tap to clear)' : 'Note signed';
+  $('menuPended').setAttribute('aria-pressed', note === 'pended');
+  $('menuSigned').setAttribute('aria-pressed', note === 'signed');
+  $('menuEmpty').hidden = ownLines(bed).length > 0 && !isEmptyBed(bed);
+  $('bedMenu').hidden = false;
+}
+function closeBedMenu() { $('bedMenu').hidden = true; menuBed = null; }
 
 function pill(cls, text) {
   const s = document.createElement('span');
@@ -262,6 +436,9 @@ function openBed(bed) {
   $('bedLine').textContent = paraText(b.para);
   $('text').value = S.drafts[bed] || '';
   $('overridePanel').hidden = !override;
+  $('phraseEditor').hidden = true;
+  $('bedPrev').disabled = adjacentBed(bed, -1) === null;
+  $('bedNext').disabled = adjacentBed(bed, 1) === null;
   renderBed();
   show('bed');
   // Focus inside the tap handler so iOS raises the keyboard, but keep the bed number and
@@ -293,6 +470,45 @@ function holdTop(ms = 800) {
 function renderBed() {
   renderPreview();
   renderBlock();
+  renderEmpty();
+  renderPhrases();
+}
+
+function renderEmpty() {
+  const seen = isSeen(currentBed);
+  $('seenToggle').textContent = seen ? '✓ Seen' : 'Mark seen';
+  $('seenToggle').setAttribute('aria-pressed', seen);
+  const empty = isEmptyBed(currentBed);
+  const has = ownLines(currentBed).length > 0;
+  $('emptyToggle').hidden = has && !empty;
+  $('emptyToggle').textContent = empty ? '✓ Empty (undo)' : 'Empty this shift';
+  $('emptyToggle').setAttribute('aria-pressed', empty);
+}
+
+// ---------- quick phrases ----------
+const DEFAULT_PHRASES = ['No acute events.', 'Stable, plan unchanged.', 'Pending:'];
+const phrases = () => readLS(LS_PHRASES, DEFAULT_PHRASES);
+
+function renderPhrases() {
+  const box = $('phrases');
+  box.innerHTML = '';
+  for (const p of phrases()) {
+    const b = button(p, 'phrase');
+    // Keep the textarea focused (and the keyboard up) when a chip is tapped.
+    b.onpointerdown = (e) => e.preventDefault();
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => addPhrase(p);
+    box.append(b);
+  }
+}
+
+function addPhrase(p) {
+  const ta = $('text');
+  const v = ta.value.replace(/\s+$/, '');
+  ta.value = v ? `${v}${/[.!?:;,]$/.test(v) ? '' : '.'} ${p}` : p;
+  ta.dispatchEvent(new Event('input'));
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
 function renderPreview() {
@@ -310,6 +526,7 @@ function renderPreview() {
   const text = $('text').value.trim();
   $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
   $('insert').disabled = !text;
+  $('insertNext').disabled = !text;
 }
 
 const TAG_RE = /^(\d{1,2}\/\d{1,2}[DN]) ([\s\S]*)$/;
@@ -408,6 +625,83 @@ function setOverride(date, letter) {
   renderBed();
 }
 
+// ---------- new bed ----------
+function openAddBed(bed = '') {
+  $('addBedNum').value = bed;
+  $('addBedText').value = '';
+  $('addBedError').hidden = true;
+  $('addBed').hidden = false;
+  (bed ? $('addBedText') : $('addBedNum')).focus();
+}
+
+$('addBedBtn').onclick = () => openAddBed();
+$('addBedCancel').onclick = () => { $('addBed').hidden = true; };
+$('addBedSave').onclick = () => {
+  const bed = Number($('addBedNum').value);
+  const text = $('addBedText').value.trim().replace(/\s*\n\s*/g, ' ');
+  const err = (m) => { $('addBedError').textContent = m; $('addBedError').hidden = false; };
+  if (!Number.isInteger(bed) || bed < 1 || bed > 999) return err('Enter a bed number from 1 to 999.');
+  if (S.scan.beds.some((b) => b.bed === bed)) return err(`Bed ${bed} is already in the document.`);
+  if (!text) return err('Enter the patient line (name and details), as on the other bed lines.');
+  doOp({ kind: 'bed', bed, line: `${bed} ${text}` });
+  $('addBed').hidden = true;
+  if (!S.scan.beds.some((b) => b.bed === bed)) {
+    undoLast();
+    return err(`Bed ${bed} could not be placed in order. Check the bed numbers in the document.`);
+  }
+  openBed(bed);
+  toast(`Added bed ${bed}`);
+};
+
+// ---------- review ----------
+// Every change waiting to be exported, bed by bed, plus the beds still without an entry.
+function openReview() {
+  const list = $('reviewList');
+  list.innerHTML = '';
+  const byBed = new Map();
+  for (const op of S.ops) {
+    if (!byBed.has(op.bed)) byBed.set(op.bed, []);
+    byBed.get(op.bed).push(op);
+  }
+  $('reviewEmpty').hidden = byBed.size > 0;
+  for (const bed of [...byBed.keys()].sort((a, b) => a - b)) {
+    const card = document.createElement('div');
+    card.className = 'card review-bed';
+    const h = button(`Bed ${bed} ›`, 'link');
+    h.onclick = () => openBed(bed);
+    card.append(h);
+    const ul = document.createElement('ul');
+    for (const op of byBed.get(bed)) {
+      const li = document.createElement('li');
+      li.className = `op ${op.kind}`;
+      const label = document.createElement('span');
+      label.className = 'kind';
+      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'New bed' }[op.kind];
+      li.append(label);
+      if (op.kind === 'edit' || op.kind === 'delete') {
+        const was = document.createElement('div');
+        was.className = 'was';
+        was.textContent = op.prev;
+        li.append(was);
+      }
+      if (op.kind !== 'delete') {
+        const now = document.createElement('div');
+        now.className = 'now';
+        now.textContent = op.line;
+        li.append(now);
+      }
+      ul.append(li);
+    }
+    card.append(ul);
+    list.append(card);
+  }
+  const tags = shiftTags();
+  const todo = S.scan.beds.map((b) => b.bed).filter((b) => bedStatus(b, tags) === 'todo');
+  $('reviewTodo').hidden = !todo.length;
+  $('reviewTodo').textContent = `Not updated yet: ${todo.join(', ')}`;
+  show('review');
+}
+
 // ---------- export ----------
 async function exportDoc() {
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
@@ -433,6 +727,7 @@ async function exportDoc() {
   }
   S.exported = true;
   save();
+  renderHome();
   toast(`Exported ${name}. Choose "Save Handoff" in the share sheet to replace the file. Check it before relying on it.`);
 }
 
@@ -461,34 +756,60 @@ function confirmDiscard() {
   return !S || S.exported || confirm('You have entries that have not been exported. Discard them?');
 }
 
+// A document picked or pasted while a session is open. If it's the same file (a newer copy),
+// offer to keep this session's changes on top of it; otherwise start over.
+async function loadIncoming(name, bytes) {
+  if (S && S.ops.length && name === S.name
+    && confirm(`Keep your ${S.ops.length} change${S.ops.length === 1 ? '' : 's'} and put them on this copy of ${name}?`)) {
+    await rebase(name, bytes);
+    renderHome();
+    return 'rebased';
+  }
+  if (!confirmDiscard()) return false;
+  await startSession(name, bytes);
+  renderHome();
+  return 'opened';
+}
+
+async function readClipboardDoc() {
+  if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('This browser cannot read the clipboard. Use Open handoff .docx instead.');
+  return parseDocxPayload(await navigator.clipboard.readText());
+}
+
 // ---------- wiring ----------
 $('open').onclick = () => $('file').click();
-$('openOther').onclick = () => { if (confirmDiscard()) $('file').click(); };
+$('openOther').onclick = () => $('file').click();
 $('file').onchange = () => run(async () => {
   const f = $('file').files[0];
   $('file').value = '';
   if (!f) return;
-  const bytes = await f.arrayBuffer();
-  await startSession(f.name, bytes);
-  renderHome();
+  await loadIncoming(f.name, await f.arrayBuffer());
 });
 
 // Paste: the "Send to Handoff" Shortcut (shared from Word) leaves the document on the clipboard.
 async function pasteDoc() {
-  if (!confirmDiscard()) return;
-  if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('This browser cannot read the clipboard. Use Open handoff .docx instead.');
-  const { name, bytes } = parseDocxPayload(await navigator.clipboard.readText());
-  await startSession(name, bytes);
-  renderHome();
-  toast(`Opened ${name} from Word.`);
+  const { name, bytes } = await readClipboardDoc();
+  if (await loadIncoming(name, bytes) === 'opened') toast(`Opened ${name} from Word.`);
 }
 $('paste').onclick = () => run(pasteDoc);
 $('pasteOther').onclick = () => run(pasteDoc);
+
+// Refresh: the newest copy from Word, with this session's changes put back on top.
+$('refresh').onclick = () => run(async () => {
+  const { name, bytes } = await readClipboardDoc();
+  await rebase(name, bytes);
+  renderHome();
+});
+$('noticeDismiss').onclick = () => { S.notice = null; renderHome(); };
 
 $('clearAll').onclick = () => run(async () => {
   if (!confirmDiscard()) return;
   S = null;
   override = null;
+  writeLS(LS_EMPTY, {});
+  writeLS(LS_SEEN, {});
+  writeLS(LS_PENDED, {});
+  writeLS(LS_SIGNED, {});
   await clearSaved();
   await renderStart();
   renderHome();
@@ -496,7 +817,9 @@ $('clearAll').onclick = () => run(async () => {
 });
 
 $('undo').onclick = () => { undoLast(); renderHome(); };
-$('export').onclick = () => run(exportDoc);
+$('export').onclick = () => openReview();
+$('reviewExport').onclick = () => run(exportDoc);
+$('reviewBack').onclick = () => renderHome();
 
 $('back').onclick = () => renderHome();
 $('text').oninput = () => {
@@ -505,13 +828,76 @@ $('text').oninput = () => {
   save();
   renderPreview();
 };
-$('insert').onclick = () => {
+function insertCurrent() {
   const text = $('text').value.trim();
-  if (!text) return;
+  if (!text) return false;
   addEntry(currentBed, `${currentTag()} ${text}`);
+  return true;
+}
+$('insert').onclick = () => {
+  if (!insertCurrent()) return;
   toast(`Added to bed ${currentBed}`);
   renderHome();
 };
+// Insert, then straight on to the next bed that still needs an entry.
+$('insertNext').onclick = () => {
+  const from = currentBed;
+  if (!insertCurrent()) return;
+  const next = nextTodo(from);
+  if (next === null) { renderHome(); toast(`Added to bed ${from}. Every bed is done.`); return; }
+  openBed(next);
+  toast(`Added to bed ${from}`);
+};
+$('bedPrev').onclick = () => { const b = adjacentBed(currentBed, -1); if (b !== null) openBed(b); };
+$('bedNext').onclick = () => { const b = adjacentBed(currentBed, 1); if (b !== null) openBed(b); };
+
+// Swipe left/right on the bed screen for the next/previous bed (not while in a text box).
+let swipe = null;
+$('bed').addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  swipe = e.touches.length === 1 && !e.target.closest('textarea, input') ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+$('bed').addEventListener('touchend', (e) => {
+  if (!swipe) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) / 2) return;
+  const b = adjacentBed(currentBed, dx < 0 ? 1 : -1);
+  if (b !== null) openBed(b);
+});
+
+$('emptyToggle').onclick = () => {
+  const on = !isEmptyBed(currentBed);
+  setEmptyBed(currentBed, on);
+  if (on) {
+    const next = nextTodo(currentBed);
+    toast(`Bed ${currentBed} marked empty`);
+    if (next === null) renderHome(); else openBed(next);
+  } else renderEmpty();
+};
+
+$('seenToggle').onclick = () => { setSeen(currentBed, !isSeen(currentBed)); renderEmpty(); };
+
+$('menuSeen').onclick = () => { setSeen(menuBed, !isSeen(menuBed)); closeBedMenu(); renderHome(); };
+$('menuEmpty').onclick = () => { setEmptyBed(menuBed, !isEmptyBed(menuBed)); closeBedMenu(); renderHome(); };
+$('menuPended').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'pended' ? null : 'pended'); closeBedMenu(); renderHome(); };
+$('menuSigned').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'signed' ? null : 'signed'); closeBedMenu(); renderHome(); };
+$('menuOpen').onclick = () => { const b = menuBed; closeBedMenu(); openBed(b); };
+$('menuCancel').onclick = closeBedMenu;
+$('bedMenu').onclick = (e) => { if (e.target === $('bedMenu')) closeBedMenu(); };
+
+$('phraseEdit').onclick = () => {
+  $('phraseList').value = phrases().join('\n');
+  $('phraseEditor').hidden = false;
+  $('phraseList').focus();
+};
+$('phraseSave').onclick = () => {
+  writeLS(LS_PHRASES, $('phraseList').value.split('\n').map((l) => l.trim()).filter(Boolean));
+  $('phraseEditor').hidden = true;
+  renderPhrases();
+};
+$('phraseCancel').onclick = () => { $('phraseEditor').hidden = true; };
 
 $('tagEdit').onclick = () => {
   $('overridePanel').hidden = !$('overridePanel').hidden;

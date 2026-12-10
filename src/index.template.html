@@ -32,15 +32,24 @@
 
   <div id="loaded" hidden>
     <p class="sub" id="filename"></p>
+    <div class="card notice" id="notice" hidden>
+      <p id="noticeText"></p>
+      <ul id="noticeItems"></ul>
+      <button id="noticeDismiss">Dismiss</button>
+    </div>
     <div class="summary" id="summary"></div>
     <div class="grid" id="grid"></div>
+    <button id="addBedBtn" class="big" style="margin-top:12px">+ Add patient in a new bed</button>
+    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty.</p>
     <div class="missing" id="missing" hidden>
       <h2>Not found in document</h2>
       <div class="chips" id="missingChips"></div>
     </div>
     <div class="card note" style="margin-top:16px">
+      If anyone else edits the handoff, tap <b>Refresh from Word</b> before you export: share the newest copy to "Send to Handoff", then tap it, and your changes are put back on top of it.
       Session is saved on this device until you tap Clear all. iOS may clear it if the app sits unused, so export promptly.
       <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap">
+        <button id="refresh">Refresh from Word</button>
         <button id="openOther">Open another</button>
         <button id="pasteOther">Paste from Word</button>
         <button id="clearAll">Clear all</button>
@@ -54,6 +63,10 @@
   <header>
     <button class="link" id="back">‹ Beds</button>
     <h1 id="bedTitle"></h1>
+    <div class="seg nav" role="group" aria-label="Other beds">
+      <button id="bedPrev" aria-label="Previous bed">‹</button>
+      <button id="bedNext" aria-label="Next bed">›</button>
+    </div>
   </header>
   <p class="bedline" id="bedLine"></p>
 
@@ -77,7 +90,21 @@
   </div>
 
   <textarea id="text" placeholder="Type or tap the mic on the keyboard to dictate" autocapitalize="sentences"></textarea>
-  <button id="insert" class="big primary" style="margin-top:10px" disabled>Insert</button>
+  <div class="phrases" id="phrases"></div>
+  <button class="link small" id="phraseEdit">Edit phrases</button>
+  <div class="card" id="phraseEditor" hidden>
+    <div class="label note">One phrase per line</div>
+    <textarea id="phraseList" autocapitalize="sentences"></textarea>
+    <div class="editRow"><button id="phraseSave" class="primary">Save</button><button id="phraseCancel">Cancel</button></div>
+  </div>
+  <div class="insertRow">
+    <button id="insert" class="big" disabled>Insert</button>
+    <button id="insertNext" class="big primary" disabled>Insert &amp; next</button>
+  </div>
+  <div class="markRow">
+    <button id="seenToggle" aria-pressed="false">Mark seen</button>
+    <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
+  </div>
 
   <div class="card">
     <div class="label note">All text for this bed</div>
@@ -86,6 +113,44 @@
     <p class="note" style="margin:8px 0 0">Lines from this shift (marked) can be edited or deleted. Older lines are read-only.</p>
   </div>
 </section>
+
+<section id="review" class="screen" hidden>
+  <header>
+    <button class="link" id="reviewBack">‹ Beds</button>
+    <h1>Review changes</h1>
+  </header>
+  <p class="todo-warn" id="reviewTodo" hidden></p>
+  <p class="note" id="reviewEmpty" hidden>No changes yet.</p>
+  <div id="reviewList"></div>
+  <button id="reviewExport" class="big primary">Export</button>
+  <p class="note">Then choose "Save Handoff" in the share sheet to replace the file.</p>
+</section>
+
+<div class="sheet" id="addBed" hidden>
+  <div class="sheet-body" role="dialog" aria-labelledby="addBedTitle">
+    <h2 id="addBedTitle">Add patient in a new bed</h2>
+    <input id="addBedNum" type="number" inputmode="numeric" min="1" max="999" placeholder="Bed number" aria-label="Bed number">
+    <textarea id="addBedText" placeholder="Patient line, as on the other bed lines (name, age, ...)" autocapitalize="words" aria-label="Patient line"></textarea>
+    <p class="error" id="addBedError" hidden></p>
+    <p class="note">The bed line goes into the document in bed-number order, formatted like the other bed lines. Undo removes it.</p>
+    <button id="addBedSave" class="big primary">Add bed</button>
+    <button id="addBedCancel" class="big">Cancel</button>
+  </div>
+</div>
+
+<div class="sheet" id="bedMenu" hidden>
+  <div class="sheet-body" role="dialog" aria-labelledby="menuTitle">
+    <h2 id="menuTitle"></h2>
+    <button id="menuSeen" class="big"></button>
+    <div class="menuRow">
+      <button id="menuPended" class="big"></button>
+      <button id="menuSigned" class="big"></button>
+    </div>
+    <button id="menuEmpty" class="big"></button>
+    <button id="menuOpen" class="big">Open bed</button>
+    <button id="menuCancel" class="big">Cancel</button>
+  </div>
+</div>
 
 <nav class="toolbar" id="homeBar" hidden>
   <button id="undo" disabled>Undo</button>

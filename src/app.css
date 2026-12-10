@@ -154,3 +154,61 @@ textarea {
   pointer-events: none;
 }
 .error { color: var(--miss-text); }
+
+/* seen / empty markers */
+.bed { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bed.empty { background: var(--line); color: var(--muted); }
+.bed .seenmark { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--seen); }
+.bed.seen { box-shadow: inset 0 0 0 2px var(--seen); }
+.pill.empty { background: var(--line); color: var(--muted); }
+.pill.seen { background: var(--card); color: var(--seen); box-shadow: inset 0 0 0 1.5px var(--seen); }
+:root { --seen: #2f5fd0; }
+@media (prefers-color-scheme: dark) { :root { --seen: #7ea2ff; } }
+
+/* bed screen */
+.seg.nav button { min-width: 48px; font-size: 22px; }
+.phrases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.phrases .phrase { min-height: 36px; border-radius: 999px; font-size: 15px; padding: 0 12px; }
+button.link.small { font-size: 14px; min-height: 32px; margin-top: 2px; }
+#phraseEditor textarea { min-height: 110px; margin-top: 6px; }
+#phraseEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#phraseEditor .editRow button { flex: 1; }
+.insertRow { display: flex; gap: 8px; margin-top: 10px; }
+.insertRow button { flex: 1; margin-bottom: 0; }
+.markRow { display: flex; gap: 8px; margin: 10px 0 12px; }
+.markRow button { flex: 1; font-size: 15px; }
+.markRow button[aria-pressed=true] { color: var(--seen); border-color: var(--seen); font-weight: 600; }
+#emptyToggle[aria-pressed=true] { color: var(--muted); border-color: var(--muted); }
+
+/* review */
+.todo-warn { background: var(--todo-bg); color: var(--todo-text); border-radius: 12px; padding: 10px 12px; font-weight: 600; }
+.review-bed ul { list-style: none; margin: 6px 0 0; padding: 0; font-size: 15px; }
+.review-bed .op { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.review-bed .kind { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.review-bed .was { color: var(--muted); text-decoration: line-through; }
+.review-bed .now { border-left: 3px solid var(--accent); padding-left: 8px; }
+
+/* notice after refresh */
+.notice { border-color: var(--miss-text); }
+.notice ul { margin: 6px 0 10px; padding-left: 18px; font-size: 15px; }
+
+/* long-press menu */
+.sheet { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+.sheet-body { background: var(--bg); width: 100%; max-width: 640px; border-radius: 16px 16px 0 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 12px); }
+.sheet-body h2 { margin: 0 0 12px; font-size: 18px; text-align: center; }
+.sheet-body button.big { margin-bottom: 8px; }
+
+/* note status */
+:root { --pended: #b45309; --signed: #146c3a; }
+@media (prefers-color-scheme: dark) { :root { --pended: #f59e0b; --signed: #7fe0a6; } }
+.bed .notemark { position: absolute; top: 3px; left: 6px; font-size: 11px; font-weight: 800; border-radius: 4px; padding: 0 3px; color: var(--card); }
+.bed .notemark.pended { background: var(--pended); }
+.bed .notemark.signed { background: var(--signed); }
+.pill.pended { background: var(--card); color: var(--pended); box-shadow: inset 0 0 0 1.5px var(--pended); }
+.pill.signed { background: var(--card); color: var(--signed); box-shadow: inset 0 0 0 1.5px var(--signed); }
+.menuRow { display: flex; gap: 8px; }
+.menuRow button { flex: 1; font-size: 16px; }
+.sheet-body button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+button.chip { border: none; min-height: 36px; }
+#addBed input { width: 100%; font: inherit; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0 12px; margin-bottom: 8px; }
+#addBed textarea { min-height: 80px; margin-bottom: 4px; }

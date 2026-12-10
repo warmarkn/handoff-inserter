@@ -7,7 +7,7 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
-  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload,
+  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
@@ -194,4 +194,80 @@ test('clipboard payload from the Send to Handoff shortcut', async () => {
   assert.equal(parseDocxPayload(b64).name, 'Handoff.docx');
   assert.equal(parseDocxPayload(`Unit 7.docx\n${b64}`).name, 'Unit 7.docx');
   assert.throws(() => parseDocxPayload('just some copied text'), /no Word document/);
+});
+
+test('resolveOp carries changes onto a newer copy, skipping ones it already has', async () => {
+  // "Newer copy": a colleague added a line to bed 33 and the user's earlier export is in it.
+  const { doc } = await load();
+  let scan = detectBeds(doc);
+  insertEntry(doc, scan, 33, '10/16D Colleague note.');
+  scan = detectBeds(doc);
+  insertEntry(doc, scan, 34, '10/16D Already exported.');
+  scan = detectBeds(doc);
+  const hpi = blockLines(scan, 33).find((l) => l.text === 'HPI: fake history for bed 33.');
+
+  const used = new Set();
+  // Already exported: found, not applied again.
+  const a = resolveOp(scan, { kind: 'add', bed: 34, line: '10/16D Already exported.' }, used);
+  assert.equal(a.status, 'present');
+  // A second identical add is a new line, because the existing copy is claimed.
+  assert.equal(resolveOp(scan, { kind: 'add', bed: 34, line: '10/16D Already exported.' }, used).status, 'apply');
+  // New add applies unchanged.
+  assert.equal(resolveOp(scan, { kind: 'add', bed: 36, line: '10/16D New.' }, used).status, 'apply');
+  // Edit with a stale index finds the line by its text, and gets the new index.
+  const e = resolveOp(scan, { kind: 'edit', bed: 33, index: 3, prev: 'HPI: fake history for bed 33.', line: 'x' }, used);
+  assert.equal(e.status, 'apply');
+  assert.equal(e.op.index, hpi.index);
+  // Edit whose result is already there is present; one whose line vanished fails.
+  assert.equal(resolveOp(scan, { kind: 'edit', bed: 33, index: 0, prev: 'gone', line: '10/16D Colleague note.' }, used).status, 'present');
+  assert.equal(resolveOp(scan, { kind: 'edit', bed: 33, index: 0, prev: 'gone', line: 'other' }, used).status, 'failed');
+  // Delete of a line that is already gone is nothing to do.
+  assert.equal(resolveOp(scan, { kind: 'delete', bed: 33, index: 0, prev: 'gone' }, used).status, 'present');
+  // Bed missing from the newer copy.
+  assert.equal(resolveOp(scan, { kind: 'add', bed: 44, line: 'x' }, used).status, 'failed');
+  // New bed: applies when absent, present when the same line is there.
+  assert.equal(resolveOp(scan, { kind: 'bed', bed: 44, line: '44 New, Pt' }, used).status, 'apply');
+  assert.equal(resolveOp(scan, { kind: 'bed', bed: 33, line: 'nope' }, used).status, 'failed');
+});
+
+test('insertBed places a new bed in order with bed-line formatting; extra beds are detected', async () => {
+  const { doc, zip } = await load();
+  let scan = detectBeds(doc);
+  const b44 = insertBed(doc, scan, 44, '44 Newpatient, Test 50M');
+  scan = detectBeds(doc);
+  assert.deepEqual(scan.missing, []);
+  const bed44 = scan.beds.find((b) => b.bed === 44);
+  assert.equal(bed44.para, b44);
+  assert.equal(scan.beds[scan.beds.indexOf(bed44) + 1].bed, 45);
+  // Same run formatting as the neighbouring bed line (bold in the fixture).
+  const rPr = (p) => new XMLSerializer().serializeToString(p.getElementsByTagNameNS(W, 'rPr')[0] || doc.createElement('x'));
+  assert.equal(rPr(b44), rPr(scan.beds.find((b) => b.bed === 45).para));
+
+  // A bed above 72 goes after the last block and is only found when listed as extra.
+  const b80 = insertBed(doc, scan, 80, '80 Overflow, Test 70F');
+  assert.ok(!detectBeds(doc).beds.some((b) => b.bed === 80));
+  scan = detectBeds(doc, new Set([80]));
+  assert.equal(scan.beds.at(-1).bed, 80);
+  assert.equal(scan.beds.at(-1).para, b80);
+  assert.ok(anchorFor(scan, 80).isBedLine);
+  insertEntry(doc, scan, 80, '10/16D Admitted.');
+  scan = detectBeds(doc, new Set([80]));
+  assert.equal(anchorFor(scan, 80).text, '10/16D Admitted.');
+  assert.throws(() => insertBed(doc, scan, 33, '33 dup'), /already/);
+
+  // Round trip through python-docx: bed 80 is last, after bed 72's line, sectPr still last.
+  const out = await buildDocx(zip, doc, env, 'nodebuffer');
+  const dir = new URL('../fixtures/out/', import.meta.url);
+  await mkdir(dir, { recursive: true });
+  const f = new URL('newbed.docx', dir);
+  await writeFile(f, out);
+  const py = `
+import sys, docx
+d = docx.Document(sys.argv[1])
+t = [p.text for p in d.paragraphs]
+i = t.index('80 Overflow, Test 70F')
+assert t[i+1] == '10/16D Admitted.', t[i+1:]
+assert t.index('44 Newpatient, Test 50M') < next(j for j, x in enumerate(t) if x.startswith('45 '))
+print('ok')`;
+  assert.equal(execFileSync('python3', ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
 });

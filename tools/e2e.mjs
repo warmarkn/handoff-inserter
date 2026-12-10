@@ -57,6 +57,8 @@ try {
     await page.$eval(sel, (e) => e.scrollIntoView({ block: 'center' }));
     await page.tap(sel);
     await page.waitForSelector('#bed:not([hidden])');
+    // Opening a bed holds the page at the top while the keyboard animates in (holdTop).
+    await new Promise((r) => setTimeout(r, 900));
   };
 
   await tapBed(33);
@@ -122,8 +124,15 @@ try {
   check(await page.$eval('#text', (e) => e.value) === 'draft text', 'draft restored');
   await page.tap('#back');
 
+  // Export goes through the review screen.
   await new Promise((r) => setTimeout(r, 300));
   await page.tap('#export');
+  await page.waitForSelector('#review:not([hidden])');
+  const review = await page.$$eval('#reviewList .review-bed', (els) => els.map((e) => e.textContent));
+  check(review.length === 2 && /Bed 33/.test(review[0]) && /Added/.test(review[0]) && /Edited/.test(review[0]) && /Bed 72/.test(review[1]),
+    'review lists the changes bed by bed');
+  check(/Not updated yet: 31, 32, 34/.test(await page.$eval('#reviewTodo', (e) => e.textContent)), 'review lists beds not updated');
+  await page.tap('#reviewExport');
   let file;
   for (let i = 0; i < 50 && !file; i++) {
     await new Promise((r) => setTimeout(r, 100));
@@ -145,6 +154,7 @@ print('ok')`;
   check(execFileSync('python3', ['-c', py, path.join(dl, file)]).toString().trim() === 'ok', 'exported docx verified with python-docx');
 
   await page.tap('#export');
+  await page.tap('#reviewExport');
   await page.waitForFunction((n) => document.getElementById('toast').textContent.includes(`Exported ${n}.`), {}, file);
   check(true, 're-export reuses the file name');
 
@@ -174,6 +184,7 @@ print('ok')`;
   await rm(path.join(dl, file));
   await new Promise((r) => setTimeout(r, 300));
   await page.tap('#export');
+  await page.tap('#reviewExport');
   let file2;
   for (let i = 0; i < 50 && !file2; i++) {
     await new Promise((r) => setTimeout(r, 100));
@@ -190,6 +201,114 @@ assert t[i-1] == 'HPI: fake history for bed 33.', t[i-1]
 assert t[-1] == '10/6N Backfilled note.', t[-1]
 print('ok')`;
   check(execFileSync('python3', ['-c', py2, path.join(dl, file2)]).toString().trim() === 'ok', 'edit of earlier export verified with python-docx');
+
+  // ---------- workflow features ----------
+  const isDone = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.classList.contains('done'));
+  const backHome = async () => { await page.tap('#back'); await page.waitForSelector('#home:not([hidden])'); };
+
+  // Insert & next jumps to the next bed that still needs an entry.
+  await tapBed(31);
+  await page.type('#text', 'Seen');
+  // Quick phrase appends after a period.
+  await page.$$eval('#phrases .phrase', (bs) => bs.find((b) => b.textContent === 'No acute events.').click());
+  check(await page.$eval('#text', (e) => e.value) === 'Seen. No acute events.', 'quick phrase appended');
+  await page.tap('#insertNext');
+  check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 32', 'Insert & next opens bed 32');
+  // Edit phrases.
+  await page.tap('#phraseEdit');
+  await page.$eval('#phraseList', (e) => { e.value = 'Afebrile.\nPlan unchanged.'; });
+  await page.tap('#phraseSave');
+  check((await page.$$eval('#phrases .phrase', (bs) => bs.map((b) => b.textContent))).join('|') === 'Afebrile.|Plan unchanged.', 'phrases edited');
+  // Mark bed 32 empty: goes on to 34 (33 is done).
+  await page.tap('#emptyToggle');
+  check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 34', 'marking empty moves on to bed 34');
+  // Next/previous buttons.
+  await page.tap('#bedPrev');
+  check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 33', 'previous bed button');
+  await backHome();
+  check(await page.$eval('#grid .bed[data-bed="32"]', (e) => e.classList.contains('empty')), 'bed 32 shown empty');
+  check(/1 empty/.test(await page.$eval('#summary', (e) => e.textContent)), 'empty counted in summary');
+
+  // Hold a bed: menu with Seen, Note pended/signed.
+  const hold = async (n) => {
+    await page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await page.waitForSelector('#bedMenu:not([hidden])');
+  };
+  await hold(40);
+  await page.tap('#menuSeen');
+  await hold(40);
+  await page.tap('#menuPended');
+  await hold(41);
+  await page.tap('#menuSigned');
+  check(await page.$eval('#grid .bed[data-bed="40"]', (e) => e.classList.contains('seen') && e.querySelector('.notemark.pended') !== null && !e.classList.contains('done')),
+    'bed 40 seen + note pended, still not updated');
+  check(await page.$eval('#grid .bed[data-bed="41"] .notemark', (e) => e.classList.contains('signed')), 'bed 41 note signed');
+  await hold(40);
+  await page.tap('#menuSigned');
+  check(await page.$eval('#grid .bed[data-bed="40"] .notemark', (e) => e.classList.contains('signed')), 'signed replaces pended');
+  await hold(40);
+  await page.tap('#menuCancel');
+
+  // Add a patient in missing bed 44 (via its chip) and in new bed 80.
+  await page.$eval('#missingChips .chip', (e) => e.scrollIntoView());
+  await page.tap('#missingChips .chip');
+  await page.type('#addBedText', 'Newpatient, Test 50M');
+  await page.tap('#addBedSave');
+  check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 44', 'new bed 44 opens');
+  await page.type('#text', 'Admitted.');
+  await page.tap('#insert');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await page.$eval('#missing', (e) => e.hidden), 'bed 44 no longer missing');
+  await page.tap('#addBedBtn');
+  await page.type('#addBedNum', '80');
+  await page.type('#addBedText', 'Overflow, Test 70F');
+  await page.tap('#addBedSave');
+  await page.type('#text', 'Boarding in ED.');
+  await page.tap('#insert');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await isDone(80), 'bed 80 added and updated');
+
+  // A colleague edits the shared file meanwhile: the newest copy comes back from Word.
+  // Refresh puts this session's changes back on top without losing theirs.
+  const colleague = await page.evaluate(async (b64) => {
+    const bin = atob(b64.replace(/\n/g, ''));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const zip = await JSZip.loadAsync(bytes);
+    let xml = await zip.file('word/document.xml').async('string');
+    xml = xml.replace('HPI: fake history for bed 36.', 'HPI: fake history for bed 36. Colleague was here.');
+    zip.file('word/document.xml', xml);
+    const out = await zip.generateAsync({ type: 'base64' });
+    return out;
+  }, b64).catch(() => null);
+  check(colleague !== null, 'built the colleague copy');
+  await page.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `synthetic-handoff\n${colleague}`);
+  await page.tap('#refresh');
+  await page.waitForFunction(() => /Put back/.test(document.getElementById('toast').textContent));
+  check(await isDone(31) && await isDone(44) && await isDone(80) && await isDone(33), 'refresh kept this session\'s entries');
+  await tapBed(36);
+  check((await blockText()).some((t) => t.endsWith('Colleague was here.')), 'refresh kept the colleague\'s edit');
+  await backHome();
+  check(await page.$eval('#notice', (e) => e.hidden), 'nothing failed to carry over');
+
+  await rm(path.join(dl, file));
+  await page.tap('#export');
+  await page.tap('#reviewExport');
+  let file3;
+  for (let i = 0; i < 50 && !file3; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    file3 = (await readdir(dl)).find((f) => f.endsWith('.docx'));
+  }
+  const py3 = `
+import sys, docx
+d = docx.Document(sys.argv[1])
+t = [p.text for p in d.paragraphs]
+assert any(x.endswith('Colleague was here.') for x in t)
+assert sum(1 for x in t if x.endswith(' Extubated, on RA.')) == 1
+assert any(x.endswith(' Seen. No acute events.') for x in t)
+i = t.index('44 Newpatient, Test 50M'); assert t[i+1].endswith(' Admitted.'), t[i+1]
+i = t.index('80 Overflow, Test 70F'); assert t[i+1].endswith(' Boarding in ED.'), t[i+1]
+print('ok')`;
+  check(execFileSync('python3', ['-c', py3, path.join(dl, file3)]).toString().trim() === 'ok', 'refreshed export verified with python-docx');
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {
