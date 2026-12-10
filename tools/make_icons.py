@@ -16,16 +16,18 @@ GRIP = (92, 56, 30)
 SWORD_EDGE = (22, 32, 42)
 OUT = os.path.join(os.path.dirname(__file__), "..", "docs")
 
-# One hemisphere (the left one); the right is its mirror image.
-CX, CY, RX, RY = 0.335, 0.535, 0.150, 0.255
-BUMP_R = 0.052
-BUMPS = [(CX + 0.92 * RX * math.cos(t), CY + 0.92 * RY * math.sin(t))
-         for t in (math.radians(a) for a in range(95, 275, 22))]
+# The whole brain is one lobed oval; each hemisphere is its half on one side of a thin
+# fissure at the midline. Only the left half is described; the right is its mirror image.
+CX, CY, RX, RY = 0.5, 0.560, 0.255, 0.270
+FISSURE = 0.492                                       # left hemisphere ends here
+BUMP_R = 0.050
+BUMPS = [(CX + 0.93 * RX * math.cos(t), CY + 0.93 * RY * math.sin(t))
+         for t in (math.radians(a) for a in range(100, 261, 20))]
 
 
 def hemisphere(u, v, grow):
     """True if (u, v) is in the left hemisphere, dilated by grow."""
-    if u > 0.476 + grow:
+    if u > FISSURE + grow:
         return False
     if ((u - CX) / (RX + grow)) ** 2 + ((v - CY) / (RY + grow)) ** 2 <= 1:
         return True
@@ -35,11 +37,11 @@ def hemisphere(u, v, grow):
 
 def groove(u, v):
     """Wavy gyri lines inside the hemisphere."""
-    if u > 0.455:
+    if u > 0.46:
         return False
-    if ((u - CX) / (RX * 0.98)) ** 2 + ((v - CY) / (RY * 0.86)) ** 2 > 1:
+    if ((u - CX) / (RX * 0.92)) ** 2 + ((v - CY) / (RY * 0.86)) ** 2 > 1:
         return False
-    for base, phase in ((0.37, 0.0), (0.47, 1.7), (0.57, 3.1), (0.67, 0.9)):
+    for base, phase in ((0.38, 0.0), (0.475, 1.7), (0.57, 3.1), (0.665, 0.9), (0.76, 2.4)):
         if abs(v - (base + 0.016 * math.sin(u * 58 + phase))) < 0.0075:
             return True
     return False
