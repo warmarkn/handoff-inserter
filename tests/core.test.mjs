@@ -8,10 +8,12 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
   blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed,
-  dischargeBed, restoreBed,
+  dischargeBed, restoreBed, docModified,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
+// On Windows "python3" is usually the Microsoft Store stub; PYTHON overrides either default.
+const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const FIXTURE = new URL('../fixtures/synthetic-handoff.docx', import.meta.url);
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
@@ -138,7 +140,7 @@ assert t[i-1] == 'HPI: fake history for bed 33.', t[i-1]
 assert t[-1] == '10/16N Round trip 72.', t[-1]
 assert t[-2].startswith('72 '), t[-2]
 print('ok')`;
-  const res = execFileSync('python3', ['-c', py, fileURLToPath(out)]).toString().trim();
+  const res = execFileSync(PY, ['-c', py, fileURLToPath(out)]).toString().trim();
   assert.equal(res, 'ok');
 });
 
@@ -270,7 +272,7 @@ i = t.index('80 Overflow, Test 70F')
 assert t[i+1] == '10/16D Admitted.', t[i+1:]
 assert t.index('44 Newpatient, Test 50M') < next(j for j, x in enumerate(t) if x.startswith('45 '))
 print('ok')`;
-  assert.equal(execFileSync('python3', ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
+  assert.equal(execFileSync(PY, ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
 });
 
 // Word refuses a table cell or text box with no paragraph, and a table with no row.
@@ -348,6 +350,55 @@ test('discharge then admit puts the new patient in the same bed, in order', asyn
   assertValid(doc);
 });
 
+test('resolveOp: a line change never lands under a different patient', async () => {
+  // The newer copy: bed 34's patient was discharged and someone else admitted to bed 34.
+  const { doc } = await load();
+  let scan = detectBeds(doc);
+  const bedLine = paraText(scan.beds.find((b) => b.bed === 34).para);
+  const mine = blockLines(scan, 34)[0];
+  dischargeBed(doc, scan, 34);
+  scan = detectBeds(doc);
+  insertBed(doc, scan, 34, '34 Different, Patient 70M');
+  scan = detectBeds(doc);
+  insertEntry(doc, scan, 34, mine ? mine.text : '10/16D Same text.');
+  scan = detectBeds(doc);
+  const text = mine ? mine.text : '10/16D Same text.';
+
+  const add = resolveOp(scan, { kind: 'add', bed: 34, line: '10/16D Extubated, on RA.', bedLine });
+  assert.equal(add.status, 'failed');
+  assert.match(add.reason, /different patient line.*34 Different, Patient 70M/);
+  // An edit or delete whose text also appears under the new patient must not touch it.
+  assert.equal(resolveOp(scan, { kind: 'edit', bed: 34, index: 0, prev: text, line: 'x', bedLine }).status, 'failed');
+  assert.equal(resolveOp(scan, { kind: 'delete', bed: 34, index: 0, prev: text, bedLine }).status, 'failed');
+  // Same patient: applies as before. Ops saved before bedLine existed match by bed alone.
+  const now = paraText(scan.beds.find((b) => b.bed === 34).para);
+  assert.equal(resolveOp(scan, { kind: 'add', bed: 34, line: '10/16D Ok.', bedLine: now }).status, 'apply');
+  assert.equal(resolveOp(scan, { kind: 'add', bed: 34, line: '10/16D Ok.' }).status, 'apply');
+});
+
+test('resolveOp: discharge counts the lines it removes in the newer copy', async () => {
+  const { doc } = await load();
+  let scan = detectBeds(doc);
+  const line = paraText(scan.beds.find((b) => b.bed === 36).para);
+  const before = blockLines(scan, 36).length;
+  insertEntry(doc, scan, 36, '10/16D Colleague line.');
+  scan = detectBeds(doc);
+  const r = resolveOp(scan, { kind: 'discharge', bed: 36, line, count: before });
+  assert.equal(r.status, 'apply');
+  assert.equal(r.op.count, before + 1);
+});
+
+test('docModified reads the saved time; buildDocx stamps a new one', async () => {
+  const { zip, doc } = await load();
+  const was = await docModified(zip);
+  assert.ok(was instanceof Date);
+  const at = new Date('2026-12-10T05:30:00Z');
+  const out = await buildDocx(zip, doc, env, 'nodebuffer', at);
+  const again = await openDocx(JSZip, out, env);
+  assert.equal((await docModified(again.zip)).toISOString(), at.toISOString());
+  assert.equal(await docModified(await JSZip.loadAsync(await new JSZip().file('a', 'b').generateAsync({ type: 'nodebuffer' }))), null);
+});
+
 test('resolveOp: discharge onto a newer copy', async () => {
   const { doc } = await load();
   const scan = detectBeds(doc);
@@ -382,5 +433,5 @@ assert not any(x.startswith('52 ') for x in cells), cells
 assert len(d.tables[0].rows) == 5
 assert not any('bed 60' in x for x in t)
 print('ok')`;
-  assert.equal(execFileSync('python3', ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
+  assert.equal(execFileSync(PY, ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
 });

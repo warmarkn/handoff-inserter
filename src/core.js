@@ -325,12 +325,17 @@ export function restoreBed(rec) {
 //   { status: 'failed', reason } it can't be applied; tell the user
 // `ahead` is the session's ops after this one: a discharge counts as done when the newer
 // copy already holds the patient admitted to that bed later in the session.
+// Line ops (add, edit, delete) carry `bedLine`, the patient's bed line when the change was
+// made. If the newer copy has a different bed line there (the patient was discharged and
+// someone else admitted, or the line was changed), the op fails instead of landing under
+// another patient. Ops saved before bedLine existed are matched by bed number alone.
+// An applied discharge gets `count` updated to the lines it now removes.
 export function resolveOp(scan, op, used = new Set(), ahead = []) {
   if (op.kind === 'discharge') {
     const b = scan.beds.find((x) => x.bed === op.bed);
     if (!b) return { status: 'present', para: null };
     const text = paraText(b.para);
-    if (text === op.line) return { status: 'apply', op };
+    if (text === op.line) return { status: 'apply', op: { ...op, count: blockLines(scan, op.bed).length } };
     if (ahead.some((o) => o.kind === 'bed' && o.bed === op.bed && o.line === text)) return { status: 'present', para: null };
     return { status: 'failed', reason: `bed ${op.bed} has a different patient in the newer copy` };
   }
@@ -339,7 +344,11 @@ export function resolveOp(scan, op, used = new Set(), ahead = []) {
     if (!b) return { status: 'apply', op };
     return paraText(b.para) === op.line ? { status: 'present', para: b.para } : { status: 'failed', reason: `bed ${op.bed} is already in the newer copy with a different patient` };
   }
-  if (!scan.beds.some((b) => b.bed === op.bed)) return { status: 'failed', reason: `bed ${op.bed} is not in the newer copy` };
+  const b = scan.beds.find((x) => x.bed === op.bed);
+  if (!b) return { status: 'failed', reason: `bed ${op.bed} is not in the newer copy` };
+  if (op.bedLine != null && paraText(b.para) !== op.bedLine) {
+    return { status: 'failed', reason: `bed ${op.bed} has a different patient line in the newer copy (now "${paraText(b.para)}")` };
+  }
   const all = blockLines(scan, op.bed);
   const free = all.filter((l) => !used.has(l.para));
   const claim = (l) => { used.add(l.para); return l; };
@@ -365,9 +374,27 @@ export async function openDocx(JSZip, data, env) {
   return { zip, doc };
 }
 
-// type: 'blob' in the browser, 'nodebuffer' in Node.
-export async function buildDocx(zip, doc, env, type = 'blob') {
+const CORE_PATH = 'docProps/core.xml';
+const MODIFIED_RE = /(<dcterms:modified\b[^>]*>)([^<]*)(<\/dcterms:modified>)/;
+
+// When the document was last saved (docProps/core.xml), or null if it doesn't say.
+export async function docModified(zip) {
+  const f = zip.file(CORE_PATH);
+  const m = f && MODIFIED_RE.exec(await f.async('string'));
+  const d = m && new Date(m[2].trim());
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+// type: 'blob' in the browser, 'nodebuffer' in Node. `modified` (a Date) is written as the
+// document's last-saved time, so the next copy opened can be compared with this one.
+export async function buildDocx(zip, doc, env, type = 'blob', modified = null) {
   zip.file(DOC_PATH, new env.XMLSerializer().serializeToString(doc));
+  const core = modified && zip.file(CORE_PATH);
+  if (core) {
+    const xml = await core.async('string');
+    const iso = modified.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    zip.file(CORE_PATH, xml.replace(MODIFIED_RE, (_, open, _old, close) => `${open}${iso}${close}`));
+  }
   return zip.generateAsync({ type, mimeType: DOCX_MIME, compression: 'DEFLATE' });
 }
 

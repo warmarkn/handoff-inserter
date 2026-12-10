@@ -63,13 +63,18 @@ Tag = `M/D` + shift letter, no space between date and letter, single space befor
 - Checks reset when a new document is loaded.
 
 ## Workflow aids (Dec 2026)
-- Refresh from Word: load the newest copy and replay this session's changes onto it, matching lines by bed and text. Changes already in that copy are skipped; ones that can't be placed are listed, never guessed.
+- Refresh from Word: load the newest copy and replay this session's changes onto it, matching lines by bed and text. Changes already in that copy are skipped; ones that can't be placed are listed, never guessed. Each line change records the bed line at the time; if the newer copy's bed line differs, the change is listed, never put under another patient. A copy with a different file name, or one last saved before the open copy, needs confirming first. The list is kept with the saved session until dismissed. A replayed discharge that now removes more lines than when it was made is listed too.
 - Insert & next, previous/next bed buttons and swipe.
 - Long-press bed menu: Seen, Note pended / Note signed, Empty this shift. Phone-only marks keyed to the shift tag; never written to the document.
 - Review screen before export: every pending change by bed, and beds not updated.
 - Quick phrases, editable, stored on the phone.
 - Admit a patient: a bed paragraph inserted in ascending order with the neighbouring bed line's formatting. Numbers outside 31–72 are remembered on the phone so detection finds them later. Admitting clears the bed's phone-only marks.
-- Discharge a patient: remove the whole block (bed line through the blank paragraphs before the next bed; for the last bed, through its last line). A table row, a whole table or the paragraph holding a text box is removed when all its text belongs to the block; a cell or text box that would be left with no paragraph gets an empty one; a paragraph carrying a section break keeps the break and loses its text. Nothing outside the block is removed. The bed shows as open until a patient is admitted. Undo restores the block exactly. This is the one change that deletes older lines: it removes the patient, not a note.
+- Discharge a patient: remove the whole block (bed line through the blank paragraphs before the next bed; for the last bed, through its last line). A table row, a whole table or the paragraph holding a text box is removed when all its text belongs to the block; a cell or text box that would be left with no paragraph gets an empty one; a paragraph carrying a section break keeps the break and loses its text. Nothing outside the block is removed. The bed shows as open until a patient is admitted. Undo restores the block exactly. The confirmation lists the lines that go and, for the last bed, warns that everything to the end of the document goes. This is the one change that deletes older lines: it removes the patient, not a note.
+
+## Data safety (Dec 2026)
+- Export replaces the whole file, so the home screen and review screen show when the open copy was last saved (docProps/core.xml), and the export stamps its own save time.
+- The session is written to storage at once when the app goes to the background, and a failed save is reported.
+- Clear all and opening another document ask first whenever the session has changes, exported or not.
 
 ## UI notes
 - Single-column, large tap targets, one bed's entry screen at a time.
