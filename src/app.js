@@ -1,6 +1,7 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
-  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, BED_MIN, BED_MAX, DOCX_MIME,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, dischargeBed, restoreBed,
+  BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
 import { shiftFor, formatTag, toISODate, fromISODate } from './tag.js';
 /* global JSZip */
@@ -12,6 +13,9 @@ const $ = (id) => document.getElementById(id);
 //   { kind: 'add', bed, line }                 new paragraph at the end of the block
 //   { kind: 'edit', bed, index, prev, line }   replace paragraph `index` (in scan.paras)
 //   { kind: 'delete', bed, index, prev }       remove paragraph `index`
+//   { kind: 'bed', bed, line }                 admit: a new bed line (line starts with the number)
+//   { kind: 'discharge', bed, line, count }    remove the whole block; line = its bed line,
+//                                              count = its lines (for the review screen)
 // Replay is deterministic, so `index` finds the same paragraph again on resume.
 // `undos` parallels `ops`. `mine` holds paragraphs added or edited this session.
 let S = null;
@@ -98,8 +102,8 @@ async function rebase(name, bytes) {
   const used = new Set();
   const failed = [];
   let present = 0;
-  for (const op of old.ops) {
-    const r = resolveOp(s.scan, op, used);
+  old.ops.forEach((op, i) => {
+    const r = resolveOp(s.scan, op, used, old.ops.slice(i + 1));
     if (r.status === 'apply') {
       const rec = applyOp(s, r.op);
       if (r.op.kind === 'add' || r.op.kind === 'bed') used.add(rec.node);
@@ -111,7 +115,7 @@ async function rebase(name, bytes) {
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
     }
-  }
+  });
   s.exported = s.ops.length === 0;
   S = s;
   editing = null;
@@ -131,6 +135,10 @@ function applyOp(s, op) {
     const node = (op.kind === 'bed' ? insertBed : insertEntry)(s.doc, s.scan, op.bed, op.line);
     s.mine.add(node);
     rec = { node };
+  } else if (op.kind === 'discharge') {
+    const b = s.scan.beds.find((x) => x.bed === op.bed);
+    if (!b || paraText(b.para) !== op.line) throw new Error(`Saved discharge of bed ${op.bed} no longer matches the document.`);
+    rec = dischargeBed(s.doc, s.scan, op.bed);
   } else {
     const old = s.scan.paras[op.index];
     if (!old || paraText(old) !== op.prev) throw new Error(`Saved edit to bed ${op.bed} no longer matches the document.`);
@@ -150,6 +158,8 @@ function revertOp(s, op, rec) {
   if (op.kind === 'add' || op.kind === 'bed') {
     removeEntry(rec.node);
     s.mine.delete(rec.node);
+  } else if (op.kind === 'discharge') {
+    restoreBed(rec);
   } else if (op.kind === 'edit') {
     revertReplace(rec);
     s.mine.delete(rec.node);
@@ -189,7 +199,8 @@ function undoLast() {
   revertOp(S, op, rec);
   S.exported = S.ops.length === 0;
   changed();
-  if (op.kind === 'bed') { toast(`Removed new bed ${op.bed}`); return; }
+  if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
+  if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
   const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
@@ -277,6 +288,13 @@ function currentTag() {
   return formatTag(s.date, s.letter);
 }
 
+// Beds discharged this session that have no patient now. The grid shows them as open;
+// tapping one admits a patient there.
+function openBeds() {
+  const inDoc = new Set(S.scan.beds.map((b) => b.bed));
+  return [...new Set(S.ops.filter((o) => o.kind === 'discharge').map((o) => o.bed))].filter((b) => !inDoc.has(b));
+}
+
 // ---------- UI: home ----------
 function show(screen) {
   $('home').hidden = screen !== 'home';
@@ -309,11 +327,28 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
-  if (S.scan.missing.length) $('summary').append(pill('miss', `${S.scan.missing.length} missing`));
+  const open = openBeds();
+  if (open.length) $('summary').append(pill('open', `${open.length} open`));
+  const missing = S.scan.missing.filter((m) => !open.includes(m));
+  if (missing.length) $('summary').append(pill('miss', `${missing.length} missing`));
 
   const grid = $('grid');
   grid.innerHTML = '';
-  for (const b of beds) {
+  for (const b of [...beds, ...open].sort((x, y) => x - y)) {
+    if (open.includes(b)) {
+      const btn = document.createElement('button');
+      btn.className = 'bed open';
+      btn.textContent = b;
+      btn.dataset.bed = b;
+      btn.setAttribute('aria-label', `Bed ${b}, open (discharged). Tap to admit a patient.`);
+      const m = document.createElement('span');
+      m.className = 'mark';
+      m.textContent = 'open';
+      btn.append(m);
+      btn.onclick = () => openAddBed(b);
+      grid.append(btn);
+      continue;
+    }
     const n = ownLines(b, tags).length;
     const st = status[b];
     const btn = document.createElement('button');
@@ -348,11 +383,11 @@ function renderHome() {
     grid.append(btn);
   }
 
-  $('missing').hidden = !S.scan.missing.length;
+  $('missing').hidden = !missing.length;
   $('missingChips').innerHTML = '';
-  for (const m of S.scan.missing) {
+  for (const m of missing) {
     const c = button(String(m), 'chip');
-    c.setAttribute('aria-label', `Add a patient in bed ${m}`);
+    c.setAttribute('aria-label', `Admit a patient to bed ${m}`);
     c.onclick = () => openAddBed(m);
     $('missingChips').append(c);
   }
@@ -404,6 +439,20 @@ function openBedMenu(bed) {
   $('bedMenu').hidden = false;
 }
 function closeBedMenu() { $('bedMenu').hidden = true; menuBed = null; }
+
+// Discharge: take the patient's whole block (bed line and every line under it) out of the
+// document. The bed then shows as open in the grid; tap it to admit the next patient.
+// Phone-only marks and the draft are kept, so Undo brings the bed back as it was.
+function discharge(bed) {
+  const b = S.scan.beds.find((x) => x.bed === bed);
+  const line = paraText(b.para);
+  const count = blockLines(S.scan, bed).length;
+  const lines = count ? `the bed line and the ${count} line${count === 1 ? '' : 's'} under it` : 'the bed line';
+  if (!confirm(`Discharge bed ${bed}?\n\n${line}\n\nThis removes ${lines} from the document. Undo puts them back.`)) return;
+  doOp({ kind: 'discharge', bed, line, count });
+  renderHome();
+  toast(`Discharged bed ${bed}. Tap it to admit a new patient.`);
+}
 
 function pill(cls, text) {
   const s = document.createElement('span');
@@ -641,7 +690,7 @@ $('addBedSave').onclick = () => {
   const text = $('addBedText').value.trim().replace(/\s*\n\s*/g, ' ');
   const err = (m) => { $('addBedError').textContent = m; $('addBedError').hidden = false; };
   if (!Number.isInteger(bed) || bed < 1 || bed > 999) return err('Enter a bed number from 1 to 999.');
-  if (S.scan.beds.some((b) => b.bed === bed)) return err(`Bed ${bed} is already in the document.`);
+  if (S.scan.beds.some((b) => b.bed === bed)) return err(`Bed ${bed} already has a patient. Discharge them first: open the bed, or hold it.`);
   if (!text) return err('Enter the patient line (name and details), as on the other bed lines.');
   doOp({ kind: 'bed', bed, line: `${bed} ${text}` });
   $('addBed').hidden = true;
@@ -649,8 +698,13 @@ $('addBedSave').onclick = () => {
     undoLast();
     return err(`Bed ${bed} could not be placed in order. Check the bed numbers in the document.`);
   }
+  // A new patient: drop the last patient's draft and seen / note / empty marks for this bed.
+  delete S.drafts[bed];
+  setSeen(bed, false);
+  setNote(bed, null);
+  setEmptyBed(bed, false);
   openBed(bed);
-  toast(`Added bed ${bed}`);
+  toast(`Admitted to bed ${bed}`);
 };
 
 // ---------- review ----------
@@ -667,8 +721,9 @@ function openReview() {
   for (const bed of [...byBed.keys()].sort((a, b) => a - b)) {
     const card = document.createElement('div');
     card.className = 'card review-bed';
-    const h = button(`Bed ${bed} ›`, 'link');
-    h.onclick = () => openBed(bed);
+    const inDoc = S.scan.beds.some((b) => b.bed === bed);
+    const h = button(inDoc ? `Bed ${bed} ›` : `Bed ${bed} (open)`, 'link');
+    h.onclick = () => (inDoc ? openBed(bed) : openAddBed(bed));
     card.append(h);
     const ul = document.createElement('ul');
     for (const op of byBed.get(bed)) {
@@ -676,15 +731,17 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'New bed' }[op.kind];
+      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
-      if (op.kind === 'edit' || op.kind === 'delete') {
+      if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge') {
         const was = document.createElement('div');
         was.className = 'was';
-        was.textContent = op.prev;
+        was.textContent = op.kind === 'discharge'
+          ? `${op.line}${op.count ? ` (and ${op.count} line${op.count === 1 ? '' : 's'} under it)` : ''}`
+          : op.prev;
         li.append(was);
       }
-      if (op.kind !== 'delete') {
+      if (op.kind !== 'delete' && op.kind !== 'discharge') {
         const now = document.createElement('div');
         now.className = 'now';
         now.textContent = op.line;
@@ -884,6 +941,8 @@ $('menuEmpty').onclick = () => { setEmptyBed(menuBed, !isEmptyBed(menuBed)); clo
 $('menuPended').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'pended' ? null : 'pended'); closeBedMenu(); renderHome(); };
 $('menuSigned').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'signed' ? null : 'signed'); closeBedMenu(); renderHome(); };
 $('menuOpen').onclick = () => { const b = menuBed; closeBedMenu(); openBed(b); };
+$('menuDischarge').onclick = () => { const b = menuBed; closeBedMenu(); discharge(b); };
+$('discharge').onclick = () => discharge(currentBed);
 $('menuCancel').onclick = closeBedMenu;
 $('bedMenu').onclick = (e) => { if (e.target === $('bedMenu')) closeBedMenu(); };
 

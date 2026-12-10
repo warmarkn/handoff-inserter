@@ -68,7 +68,8 @@ Tag = `M/D` + shift letter, no space between date and letter, single space befor
 - Long-press bed menu: Seen, Note pended / Note signed, Empty this shift. Phone-only marks keyed to the shift tag; never written to the document.
 - Review screen before export: every pending change by bed, and beds not updated.
 - Quick phrases, editable, stored on the phone.
-- Add a patient in a new bed: a bed paragraph inserted in ascending order with the neighbouring bed line's formatting. Numbers outside 31–72 are remembered on the phone so detection finds them later.
+- Admit a patient: a bed paragraph inserted in ascending order with the neighbouring bed line's formatting. Numbers outside 31–72 are remembered on the phone so detection finds them later. Admitting clears the bed's phone-only marks.
+- Discharge a patient: remove the whole block (bed line through the blank paragraphs before the next bed; for the last bed, through its last line). A table row, a whole table or the paragraph holding a text box is removed when all its text belongs to the block; a cell or text box that would be left with no paragraph gets an empty one; a paragraph carrying a section break keeps the break and loses its text. Nothing outside the block is removed. The bed shows as open until a patient is admitted. Undo restores the block exactly. This is the one change that deletes older lines: it removes the patient, not a note.
 
 ## UI notes
 - Single-column, large tap targets, one bed's entry screen at a time.

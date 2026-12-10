@@ -225,6 +225,96 @@ export function restoreEntry({ node, parent, next }) {
   parent.insertBefore(node, next);
 }
 
+// Paragraphs under `el`, skipping mc:Fallback (a duplicate of the text box in mc:Choice).
+function descParas(el) {
+  const out = [];
+  (function walk(e) {
+    for (let c = e.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType !== 1 || isFallback(c)) continue;
+      if (isW(c, 'p')) out.push(c);
+      walk(c);
+    }
+  })(el);
+  return out;
+}
+
+const LIFT = new Set(['p', 'tr', 'tbl', 'sdt']); // removed whole once all their text goes
+const NEEDS_P = new Set(['tc', 'txbxContent', 'sdtContent']); // must keep at least one paragraph
+const hasSectPr = (p) => { const pPr = childW(p, 'pPr'); return !!(pPr && childW(pPr, 'sectPr')); };
+
+function docOrder(root) {
+  const m = new Map();
+  let i = 0;
+  (function walk(e) { for (let c = e.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) { m.set(c, i++); walk(c); } })(root);
+  return m;
+}
+
+// Discharge: remove a bed's whole block (the bed line, its lines and the blank paragraphs
+// up to the next bed; for the last bed, up to its last line). A table row, table or the
+// paragraph holding a text box is removed whole when all of its text belongs to the block,
+// so no empty row or text box is left behind. Nothing outside the block goes: a paragraph
+// holding a text box with another bed in it stays. Returns a record for restoreBed (undo).
+export function dischargeBed(doc, scan, bed) {
+  const b = scan.beds.find((x) => x.bed === bed);
+  if (!b) throw new Error(`Bed ${bed} not found`);
+  const isLast = b === scan.beds[scan.beds.length - 1];
+  const stop = isLast ? scan.paras.indexOf(anchorFor(scan, bed).para) + 1 : b.end;
+  const inBlock = new Set(scan.paras.slice(b.index, stop));
+  const gone = new Set([...inBlock].filter((p) => descParas(p).every((d) => inBlock.has(d))));
+  const body = doc.getElementsByTagNameNS(W, 'body')[0];
+
+  // For each paragraph, the highest row / table / text-box paragraph whose text all goes.
+  const tops = new Set();
+  for (const p of gone) {
+    let top = p;
+    for (let a = p.parentNode; a && a !== body; a = a.parentNode) {
+      if (a.nodeType !== 1 || a.namespaceURI !== W || !LIFT.has(a.localName)) continue;
+      if (!descParas(a).every((d) => gone.has(d)) || (isW(a, 'p') && paraText(a).trim())) break;
+      top = a;
+    }
+    tops.add(top);
+  }
+  const inside = (outer, n) => { for (let x = n.parentNode; x; x = x.parentNode) if (x === outer) return true; return false; };
+  const order = docOrder(body);
+  const remove = [...tops].filter((t) => ![...tops].some((o) => o !== t && inside(o, t)))
+    .sort((x, y) => order.get(x) - order.get(y));
+
+  const rec = { removed: [], cleared: [], fillers: [] };
+  for (const node of remove) {
+    if (isW(node, 'p') && hasSectPr(node)) {
+      // This paragraph carries a section break: keep it (and the break), empty its text.
+      const kids = [];
+      for (let c = node.firstChild; c;) {
+        const nx = c.nextSibling;
+        if (!isW(c, 'pPr')) { kids.push({ node: c, next: nx }); node.removeChild(c); }
+        c = nx;
+      }
+      rec.cleared.push({ p: node, kids });
+      continue;
+    }
+    const parent = node.parentNode;
+    rec.removed.push({ node, parent, next: node.nextSibling });
+    parent.removeChild(node);
+    if (parent.namespaceURI === W && NEEDS_P.has(parent.localName) && !childW(parent, 'p') && !childW(parent, 'tbl')) {
+      const f = doc.createElementNS(W, 'w:p');
+      parent.appendChild(f);
+      rec.fillers.push(f);
+    }
+  }
+  return rec;
+}
+
+export function restoreBed(rec) {
+  for (const f of rec.fillers) f.parentNode.removeChild(f);
+  for (let i = rec.removed.length - 1; i >= 0; i--) {
+    const { node, parent, next } = rec.removed[i];
+    parent.insertBefore(node, next);
+  }
+  for (const { p, kids } of rec.cleared) {
+    for (let i = kids.length - 1; i >= 0; i--) p.insertBefore(kids[i].node, kids[i].next);
+  }
+}
+
 // Work out how one saved change applies to a different (newer) copy of the document,
 // e.g. after a colleague edited the shared file. Paragraph indexes shift between copies,
 // so lines are matched by bed and exact text. `used` holds paragraphs that earlier changes
@@ -233,7 +323,17 @@ export function restoreEntry({ node, parent, next }) {
 //   { status: 'apply', op }    apply op (index rewritten for this copy)
 //   { status: 'present', para } the newer copy already has this change (an earlier export)
 //   { status: 'failed', reason } it can't be applied; tell the user
-export function resolveOp(scan, op, used = new Set()) {
+// `ahead` is the session's ops after this one: a discharge counts as done when the newer
+// copy already holds the patient admitted to that bed later in the session.
+export function resolveOp(scan, op, used = new Set(), ahead = []) {
+  if (op.kind === 'discharge') {
+    const b = scan.beds.find((x) => x.bed === op.bed);
+    if (!b) return { status: 'present', para: null };
+    const text = paraText(b.para);
+    if (text === op.line) return { status: 'apply', op };
+    if (ahead.some((o) => o.kind === 'bed' && o.bed === op.bed && o.line === text)) return { status: 'present', para: null };
+    return { status: 'failed', reason: `bed ${op.bed} has a different patient in the newer copy` };
+  }
   if (op.kind === 'bed') {
     const b = scan.beds.find((x) => x.bed === op.bed);
     if (!b) return { status: 'apply', op };

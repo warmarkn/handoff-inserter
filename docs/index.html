@@ -173,6 +173,10 @@ textarea {
 /* seen / empty markers */
 .bed { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .bed.empty { background: var(--line); color: var(--muted); }
+.bed.open { background: none; color: var(--muted); border: 2px dashed var(--line); }
+.pill.open { background: var(--card); color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+button.danger { color: var(--miss-text); border-color: var(--miss-text); }
+#discharge { margin-top: 16px; }
 .bed .seenmark { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--seen); }
 .bed.seen { box-shadow: inset 0 0 0 2px var(--seen); }
 .pill.empty { background: var(--line); color: var(--muted); }
@@ -253,8 +257,8 @@ button.chip { border: none; min-height: 36px; }
     </div>
     <div class="summary" id="summary"></div>
     <div class="grid" id="grid"></div>
-    <button id="addBedBtn" class="big" style="margin-top:12px">+ Add patient in a new bed</button>
-    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty.</p>
+    <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
+    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, or to discharge the patient. Tap an open bed to admit.</p>
     <div class="missing" id="missing" hidden>
       <h2>Not found in document</h2>
       <div class="chips" id="missingChips"></div>
@@ -326,6 +330,7 @@ button.chip { border: none; min-height: 36px; }
     <ol class="block" id="block"></ol>
     <p class="note" style="margin:8px 0 0">Lines from this shift (marked) can be edited or deleted. Older lines are read-only.</p>
   </div>
+  <button id="discharge" class="big danger">Discharge patient</button>
 </section>
 
 <section id="review" class="screen" hidden>
@@ -342,12 +347,12 @@ button.chip { border: none; min-height: 36px; }
 
 <div class="sheet" id="addBed" hidden>
   <div class="sheet-body" role="dialog" aria-labelledby="addBedTitle">
-    <h2 id="addBedTitle">Add patient in a new bed</h2>
+    <h2 id="addBedTitle">Admit patient</h2>
     <input id="addBedNum" type="number" inputmode="numeric" min="1" max="999" placeholder="Bed number" aria-label="Bed number">
     <textarea id="addBedText" placeholder="Patient line, as on the other bed lines (name, age, ...)" autocapitalize="words" aria-label="Patient line"></textarea>
     <p class="error" id="addBedError" hidden></p>
-    <p class="note">The bed line goes into the document in bed-number order, formatted like the other bed lines. Undo removes it.</p>
-    <button id="addBedSave" class="big primary">Add bed</button>
+    <p class="note">The bed line goes into the document in bed-number order, formatted like the other bed lines. Undo removes it. If the bed has a patient, discharge them first.</p>
+    <button id="addBedSave" class="big primary">Admit</button>
     <button id="addBedCancel" class="big">Cancel</button>
   </div>
 </div>
@@ -362,6 +367,7 @@ button.chip { border: none; min-height: 36px; }
     </div>
     <button id="menuEmpty" class="big"></button>
     <button id="menuOpen" class="big">Open bed</button>
+    <button id="menuDischarge" class="big danger">Discharge patient</button>
     <button id="menuCancel" class="big">Cancel</button>
   </div>
 </div>
@@ -428,7 +434,7 @@ function fromISODate(s) {
 
 return { shiftFor, formatTag, makeTag, toISODate, fromISODate };
 })();
-const { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, resolveOp, openDocx, buildDocx, parseDocxPayload } = (() => {
+const { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, buildDocx, parseDocxPayload } = (() => {
 // Docx bed detection and append-only insertion. No DOM globals: the caller
 // passes { DOMParser, XMLSerializer } so this runs in the browser and in Node tests.
 
@@ -656,6 +662,96 @@ function restoreEntry({ node, parent, next }) {
   parent.insertBefore(node, next);
 }
 
+// Paragraphs under `el`, skipping mc:Fallback (a duplicate of the text box in mc:Choice).
+function descParas(el) {
+  const out = [];
+  (function walk(e) {
+    for (let c = e.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType !== 1 || isFallback(c)) continue;
+      if (isW(c, 'p')) out.push(c);
+      walk(c);
+    }
+  })(el);
+  return out;
+}
+
+const LIFT = new Set(['p', 'tr', 'tbl', 'sdt']); // removed whole once all their text goes
+const NEEDS_P = new Set(['tc', 'txbxContent', 'sdtContent']); // must keep at least one paragraph
+const hasSectPr = (p) => { const pPr = childW(p, 'pPr'); return !!(pPr && childW(pPr, 'sectPr')); };
+
+function docOrder(root) {
+  const m = new Map();
+  let i = 0;
+  (function walk(e) { for (let c = e.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) { m.set(c, i++); walk(c); } })(root);
+  return m;
+}
+
+// Discharge: remove a bed's whole block (the bed line, its lines and the blank paragraphs
+// up to the next bed; for the last bed, up to its last line). A table row, table or the
+// paragraph holding a text box is removed whole when all of its text belongs to the block,
+// so no empty row or text box is left behind. Nothing outside the block goes: a paragraph
+// holding a text box with another bed in it stays. Returns a record for restoreBed (undo).
+function dischargeBed(doc, scan, bed) {
+  const b = scan.beds.find((x) => x.bed === bed);
+  if (!b) throw new Error(`Bed ${bed} not found`);
+  const isLast = b === scan.beds[scan.beds.length - 1];
+  const stop = isLast ? scan.paras.indexOf(anchorFor(scan, bed).para) + 1 : b.end;
+  const inBlock = new Set(scan.paras.slice(b.index, stop));
+  const gone = new Set([...inBlock].filter((p) => descParas(p).every((d) => inBlock.has(d))));
+  const body = doc.getElementsByTagNameNS(W, 'body')[0];
+
+  // For each paragraph, the highest row / table / text-box paragraph whose text all goes.
+  const tops = new Set();
+  for (const p of gone) {
+    let top = p;
+    for (let a = p.parentNode; a && a !== body; a = a.parentNode) {
+      if (a.nodeType !== 1 || a.namespaceURI !== W || !LIFT.has(a.localName)) continue;
+      if (!descParas(a).every((d) => gone.has(d)) || (isW(a, 'p') && paraText(a).trim())) break;
+      top = a;
+    }
+    tops.add(top);
+  }
+  const inside = (outer, n) => { for (let x = n.parentNode; x; x = x.parentNode) if (x === outer) return true; return false; };
+  const order = docOrder(body);
+  const remove = [...tops].filter((t) => ![...tops].some((o) => o !== t && inside(o, t)))
+    .sort((x, y) => order.get(x) - order.get(y));
+
+  const rec = { removed: [], cleared: [], fillers: [] };
+  for (const node of remove) {
+    if (isW(node, 'p') && hasSectPr(node)) {
+      // This paragraph carries a section break: keep it (and the break), empty its text.
+      const kids = [];
+      for (let c = node.firstChild; c;) {
+        const nx = c.nextSibling;
+        if (!isW(c, 'pPr')) { kids.push({ node: c, next: nx }); node.removeChild(c); }
+        c = nx;
+      }
+      rec.cleared.push({ p: node, kids });
+      continue;
+    }
+    const parent = node.parentNode;
+    rec.removed.push({ node, parent, next: node.nextSibling });
+    parent.removeChild(node);
+    if (parent.namespaceURI === W && NEEDS_P.has(parent.localName) && !childW(parent, 'p') && !childW(parent, 'tbl')) {
+      const f = doc.createElementNS(W, 'w:p');
+      parent.appendChild(f);
+      rec.fillers.push(f);
+    }
+  }
+  return rec;
+}
+
+function restoreBed(rec) {
+  for (const f of rec.fillers) f.parentNode.removeChild(f);
+  for (let i = rec.removed.length - 1; i >= 0; i--) {
+    const { node, parent, next } = rec.removed[i];
+    parent.insertBefore(node, next);
+  }
+  for (const { p, kids } of rec.cleared) {
+    for (let i = kids.length - 1; i >= 0; i--) p.insertBefore(kids[i].node, kids[i].next);
+  }
+}
+
 // Work out how one saved change applies to a different (newer) copy of the document,
 // e.g. after a colleague edited the shared file. Paragraph indexes shift between copies,
 // so lines are matched by bed and exact text. `used` holds paragraphs that earlier changes
@@ -664,7 +760,17 @@ function restoreEntry({ node, parent, next }) {
 //   { status: 'apply', op }    apply op (index rewritten for this copy)
 //   { status: 'present', para } the newer copy already has this change (an earlier export)
 //   { status: 'failed', reason } it can't be applied; tell the user
-function resolveOp(scan, op, used = new Set()) {
+// `ahead` is the session's ops after this one: a discharge counts as done when the newer
+// copy already holds the patient admitted to that bed later in the session.
+function resolveOp(scan, op, used = new Set(), ahead = []) {
+  if (op.kind === 'discharge') {
+    const b = scan.beds.find((x) => x.bed === op.bed);
+    if (!b) return { status: 'present', para: null };
+    const text = paraText(b.para);
+    if (text === op.line) return { status: 'apply', op };
+    if (ahead.some((o) => o.kind === 'bed' && o.bed === op.bed && o.line === text)) return { status: 'present', para: null };
+    return { status: 'failed', reason: `bed ${op.bed} has a different patient in the newer copy` };
+  }
   if (op.kind === 'bed') {
     const b = scan.beds.find((x) => x.bed === op.bed);
     if (!b) return { status: 'apply', op };
@@ -720,7 +826,7 @@ function parseDocxPayload(text) {
 
 
 
-return { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, resolveOp, openDocx, buildDocx, parseDocxPayload };
+return { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, buildDocx, parseDocxPayload };
 })();
 (() => {
 
@@ -734,6 +840,9 @@ const $ = (id) => document.getElementById(id);
 //   { kind: 'add', bed, line }                 new paragraph at the end of the block
 //   { kind: 'edit', bed, index, prev, line }   replace paragraph `index` (in scan.paras)
 //   { kind: 'delete', bed, index, prev }       remove paragraph `index`
+//   { kind: 'bed', bed, line }                 admit: a new bed line (line starts with the number)
+//   { kind: 'discharge', bed, line, count }    remove the whole block; line = its bed line,
+//                                              count = its lines (for the review screen)
 // Replay is deterministic, so `index` finds the same paragraph again on resume.
 // `undos` parallels `ops`. `mine` holds paragraphs added or edited this session.
 let S = null;
@@ -820,8 +929,8 @@ async function rebase(name, bytes) {
   const used = new Set();
   const failed = [];
   let present = 0;
-  for (const op of old.ops) {
-    const r = resolveOp(s.scan, op, used);
+  old.ops.forEach((op, i) => {
+    const r = resolveOp(s.scan, op, used, old.ops.slice(i + 1));
     if (r.status === 'apply') {
       const rec = applyOp(s, r.op);
       if (r.op.kind === 'add' || r.op.kind === 'bed') used.add(rec.node);
@@ -833,7 +942,7 @@ async function rebase(name, bytes) {
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
     }
-  }
+  });
   s.exported = s.ops.length === 0;
   S = s;
   editing = null;
@@ -853,6 +962,10 @@ function applyOp(s, op) {
     const node = (op.kind === 'bed' ? insertBed : insertEntry)(s.doc, s.scan, op.bed, op.line);
     s.mine.add(node);
     rec = { node };
+  } else if (op.kind === 'discharge') {
+    const b = s.scan.beds.find((x) => x.bed === op.bed);
+    if (!b || paraText(b.para) !== op.line) throw new Error(`Saved discharge of bed ${op.bed} no longer matches the document.`);
+    rec = dischargeBed(s.doc, s.scan, op.bed);
   } else {
     const old = s.scan.paras[op.index];
     if (!old || paraText(old) !== op.prev) throw new Error(`Saved edit to bed ${op.bed} no longer matches the document.`);
@@ -872,6 +985,8 @@ function revertOp(s, op, rec) {
   if (op.kind === 'add' || op.kind === 'bed') {
     removeEntry(rec.node);
     s.mine.delete(rec.node);
+  } else if (op.kind === 'discharge') {
+    restoreBed(rec);
   } else if (op.kind === 'edit') {
     revertReplace(rec);
     s.mine.delete(rec.node);
@@ -911,7 +1026,8 @@ function undoLast() {
   revertOp(S, op, rec);
   S.exported = S.ops.length === 0;
   changed();
-  if (op.kind === 'bed') { toast(`Removed new bed ${op.bed}`); return; }
+  if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
+  if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
   const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
@@ -999,6 +1115,13 @@ function currentTag() {
   return formatTag(s.date, s.letter);
 }
 
+// Beds discharged this session that have no patient now. The grid shows them as open;
+// tapping one admits a patient there.
+function openBeds() {
+  const inDoc = new Set(S.scan.beds.map((b) => b.bed));
+  return [...new Set(S.ops.filter((o) => o.kind === 'discharge').map((o) => o.bed))].filter((b) => !inDoc.has(b));
+}
+
 // ---------- UI: home ----------
 function show(screen) {
   $('home').hidden = screen !== 'home';
@@ -1031,11 +1154,28 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
-  if (S.scan.missing.length) $('summary').append(pill('miss', `${S.scan.missing.length} missing`));
+  const open = openBeds();
+  if (open.length) $('summary').append(pill('open', `${open.length} open`));
+  const missing = S.scan.missing.filter((m) => !open.includes(m));
+  if (missing.length) $('summary').append(pill('miss', `${missing.length} missing`));
 
   const grid = $('grid');
   grid.innerHTML = '';
-  for (const b of beds) {
+  for (const b of [...beds, ...open].sort((x, y) => x - y)) {
+    if (open.includes(b)) {
+      const btn = document.createElement('button');
+      btn.className = 'bed open';
+      btn.textContent = b;
+      btn.dataset.bed = b;
+      btn.setAttribute('aria-label', `Bed ${b}, open (discharged). Tap to admit a patient.`);
+      const m = document.createElement('span');
+      m.className = 'mark';
+      m.textContent = 'open';
+      btn.append(m);
+      btn.onclick = () => openAddBed(b);
+      grid.append(btn);
+      continue;
+    }
     const n = ownLines(b, tags).length;
     const st = status[b];
     const btn = document.createElement('button');
@@ -1070,11 +1210,11 @@ function renderHome() {
     grid.append(btn);
   }
 
-  $('missing').hidden = !S.scan.missing.length;
+  $('missing').hidden = !missing.length;
   $('missingChips').innerHTML = '';
-  for (const m of S.scan.missing) {
+  for (const m of missing) {
     const c = button(String(m), 'chip');
-    c.setAttribute('aria-label', `Add a patient in bed ${m}`);
+    c.setAttribute('aria-label', `Admit a patient to bed ${m}`);
     c.onclick = () => openAddBed(m);
     $('missingChips').append(c);
   }
@@ -1126,6 +1266,20 @@ function openBedMenu(bed) {
   $('bedMenu').hidden = false;
 }
 function closeBedMenu() { $('bedMenu').hidden = true; menuBed = null; }
+
+// Discharge: take the patient's whole block (bed line and every line under it) out of the
+// document. The bed then shows as open in the grid; tap it to admit the next patient.
+// Phone-only marks and the draft are kept, so Undo brings the bed back as it was.
+function discharge(bed) {
+  const b = S.scan.beds.find((x) => x.bed === bed);
+  const line = paraText(b.para);
+  const count = blockLines(S.scan, bed).length;
+  const lines = count ? `the bed line and the ${count} line${count === 1 ? '' : 's'} under it` : 'the bed line';
+  if (!confirm(`Discharge bed ${bed}?\n\n${line}\n\nThis removes ${lines} from the document. Undo puts them back.`)) return;
+  doOp({ kind: 'discharge', bed, line, count });
+  renderHome();
+  toast(`Discharged bed ${bed}. Tap it to admit a new patient.`);
+}
 
 function pill(cls, text) {
   const s = document.createElement('span');
@@ -1363,7 +1517,7 @@ $('addBedSave').onclick = () => {
   const text = $('addBedText').value.trim().replace(/\s*\n\s*/g, ' ');
   const err = (m) => { $('addBedError').textContent = m; $('addBedError').hidden = false; };
   if (!Number.isInteger(bed) || bed < 1 || bed > 999) return err('Enter a bed number from 1 to 999.');
-  if (S.scan.beds.some((b) => b.bed === bed)) return err(`Bed ${bed} is already in the document.`);
+  if (S.scan.beds.some((b) => b.bed === bed)) return err(`Bed ${bed} already has a patient. Discharge them first: open the bed, or hold it.`);
   if (!text) return err('Enter the patient line (name and details), as on the other bed lines.');
   doOp({ kind: 'bed', bed, line: `${bed} ${text}` });
   $('addBed').hidden = true;
@@ -1371,8 +1525,13 @@ $('addBedSave').onclick = () => {
     undoLast();
     return err(`Bed ${bed} could not be placed in order. Check the bed numbers in the document.`);
   }
+  // A new patient: drop the last patient's draft and seen / note / empty marks for this bed.
+  delete S.drafts[bed];
+  setSeen(bed, false);
+  setNote(bed, null);
+  setEmptyBed(bed, false);
   openBed(bed);
-  toast(`Added bed ${bed}`);
+  toast(`Admitted to bed ${bed}`);
 };
 
 // ---------- review ----------
@@ -1389,8 +1548,9 @@ function openReview() {
   for (const bed of [...byBed.keys()].sort((a, b) => a - b)) {
     const card = document.createElement('div');
     card.className = 'card review-bed';
-    const h = button(`Bed ${bed} ›`, 'link');
-    h.onclick = () => openBed(bed);
+    const inDoc = S.scan.beds.some((b) => b.bed === bed);
+    const h = button(inDoc ? `Bed ${bed} ›` : `Bed ${bed} (open)`, 'link');
+    h.onclick = () => (inDoc ? openBed(bed) : openAddBed(bed));
     card.append(h);
     const ul = document.createElement('ul');
     for (const op of byBed.get(bed)) {
@@ -1398,15 +1558,17 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'New bed' }[op.kind];
+      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
-      if (op.kind === 'edit' || op.kind === 'delete') {
+      if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge') {
         const was = document.createElement('div');
         was.className = 'was';
-        was.textContent = op.prev;
+        was.textContent = op.kind === 'discharge'
+          ? `${op.line}${op.count ? ` (and ${op.count} line${op.count === 1 ? '' : 's'} under it)` : ''}`
+          : op.prev;
         li.append(was);
       }
-      if (op.kind !== 'delete') {
+      if (op.kind !== 'delete' && op.kind !== 'discharge') {
         const now = document.createElement('div');
         now.className = 'now';
         now.textContent = op.line;
@@ -1606,6 +1768,8 @@ $('menuEmpty').onclick = () => { setEmptyBed(menuBed, !isEmptyBed(menuBed)); clo
 $('menuPended').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'pended' ? null : 'pended'); closeBedMenu(); renderHome(); };
 $('menuSigned').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'signed' ? null : 'signed'); closeBedMenu(); renderHome(); };
 $('menuOpen').onclick = () => { const b = menuBed; closeBedMenu(); openBed(b); };
+$('menuDischarge').onclick = () => { const b = menuBed; closeBedMenu(); discharge(b); };
+$('discharge').onclick = () => discharge(currentBed);
 $('menuCancel').onclick = closeBedMenu;
 $('bedMenu').onclick = (e) => { if (e.target === $('bedMenu')) closeBedMenu(); };
 
