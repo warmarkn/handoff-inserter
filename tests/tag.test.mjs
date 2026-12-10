@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeTag, formatTag, exportName, fromISODate, toISODate } from '../src/tag.js';
+import { makeTag, formatTag, fromISODate, toISODate } from '../src/tag.js';
 
 const at = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi);
 
@@ -29,9 +29,4 @@ test('no leading zeros', () => {
 
 test('ISO date round trip', () => {
   assert.equal(toISODate(fromISODate('2026-02-09')), '2026-02-09');
-});
-
-test('export name uses shift date and wall clock', () => {
-  assert.equal(exportName(at(2026, 10, 17, 22, 14)), 'Handoff 10-17N.docx');
-  assert.equal(exportName(at(2026, 11, 1, 3, 5)), 'Handoff 10-31N.docx');
 });

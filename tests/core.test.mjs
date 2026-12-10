@@ -7,7 +7,7 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
-  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry,
+  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
@@ -178,4 +178,20 @@ test('deleteEntry removes a line and restoreEntry puts it back in place', async 
   assert.ok(!blockLines(detectBeds(doc), 52).some((l) => l.text === '10/16D One.'));
   restoreEntry(rec);
   assert.equal(new XMLSerializer().serializeToString(doc), before);
+});
+
+test('clipboard payload from the Send to Handoff shortcut', async () => {
+  const bytes = await readFile(FIXTURE);
+  const b64 = bytes.toString('base64');
+  // Name line, then base64 wrapped at 76 like Shortcuts' "Every 76 Characters" option.
+  const wrapped = b64.match(/.{1,76}/g).join('\r\n');
+  const a = parseDocxPayload(`Handoff 12-9N\n${wrapped}\n`);
+  assert.equal(a.name, 'Handoff 12-9N.docx');
+  assert.deepEqual(Buffer.from(a.bytes), bytes);
+  const { doc } = await openDocx(JSZip, a.bytes, env);
+  assert.ok(detectBeds(doc).beds.length > 0);
+  // No name line, name already has .docx, no line breaks.
+  assert.equal(parseDocxPayload(b64).name, 'Handoff.docx');
+  assert.equal(parseDocxPayload(`Unit 7.docx\n${b64}`).name, 'Unit 7.docx');
+  assert.throws(() => parseDocxPayload('just some copied text'), /no Word document/);
 });
