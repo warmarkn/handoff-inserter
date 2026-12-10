@@ -1,8 +1,8 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
-  replaceEntry, revertReplace, deleteEntry, restoreEntry, DOCX_MIME,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, DOCX_MIME,
 } from './core.js';
-import { shiftFor, formatTag, toISODate, fromISODate, exportName } from './tag.js';
+import { shiftFor, formatTag, toISODate, fromISODate } from './tag.js';
 /* global JSZip */
 
 const env = { DOMParser, XMLSerializer };
@@ -55,15 +55,15 @@ function save() {
   saveTimer = setTimeout(() => {
     if (!S) return;
     dbOp('readwrite', (s) => s.put({
-      name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, exportName: S.exportName, savedAt: Date.now(),
+      name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, savedAt: Date.now(),
     }, KEY));
   }, 250);
 }
 
 // ---------- session ----------
-async function startSession(name, bytes, ops = [], drafts = {}, exported = true, exportFile = null) {
+async function startSession(name, bytes, ops = [], drafts = {}, exported = true) {
   const { zip, doc } = await openDocx(JSZip, bytes, env);
-  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts, exported, exportName: exportFile, scan: detectBeds(doc), rev: 0, blob: null };
+  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts, exported, scan: detectBeds(doc), rev: 0, blob: null };
   if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
   for (const op of ops) {
     // Sessions saved before edits existed stored plain { bed, line } entries.
@@ -247,7 +247,7 @@ async function renderStart() {
     const when = new Date(saved.savedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     btn.textContent = `Resume ${saved.name} (${n} change${n === 1 ? '' : 's'}, ${when})`;
     btn.onclick = () => run(async () => {
-      await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported, saved.exportName || null);
+      await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported);
       renderHome();
     });
   }
@@ -411,8 +411,8 @@ function setOverride(date, letter) {
 // ---------- export ----------
 async function exportDoc() {
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
-  // One name per session: re-exports replace the same file instead of piling up copies.
-  const name = S.exportName || exportName(new Date());
+  // Same name as the file that was opened, so saving it back over the original replaces it.
+  const name = S.name;
   const file = new File([blob], name, { type: DOCX_MIME });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -431,13 +431,9 @@ async function exportDoc() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
-  const first = !S.exportName;
-  S.exportName = name;
   S.exported = true;
   save();
-  toast(first
-    ? `Exported ${name}. Open it and check before relying on it.`
-    : `Exported ${name}. In Files, choose Replace to update it. Check it before relying on it.`);
+  toast(`Exported ${name}. Choose "Save Handoff" in the share sheet to replace the file. Check it before relying on it.`);
 }
 
 // ---------- helpers ----------
@@ -476,6 +472,18 @@ $('file').onchange = () => run(async () => {
   await startSession(f.name, bytes);
   renderHome();
 });
+
+// Paste: the "Send to Handoff" Shortcut (shared from Word) leaves the document on the clipboard.
+async function pasteDoc() {
+  if (!confirmDiscard()) return;
+  if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('This browser cannot read the clipboard. Use Open handoff .docx instead.');
+  const { name, bytes } = parseDocxPayload(await navigator.clipboard.readText());
+  await startSession(name, bytes);
+  renderHome();
+  toast(`Opened ${name} from Word.`);
+}
+$('paste').onclick = () => run(pasteDoc);
+$('pasteOther').onclick = () => run(pasteDoc);
 
 $('clearAll').onclick = () => run(async () => {
   if (!confirmDiscard()) return;

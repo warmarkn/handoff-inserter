@@ -5,17 +5,36 @@ An offline iPhone web app that adds dated entries (`10/16D Extubated, tolerating
 Everything runs on the phone. There are no network calls (a CSP `connect-src 'none'` enforces it), no analytics and no LLM. The page holds no patient data.
 
 ## Daily use
-1. **Keep the handoff in OneDrive or iCloud** so it shows up in the Files app.
-2. **Open Handoff** from the home screen and tap **Open handoff .docx**. Pick the file.
+1. **Keep the handoff in OneDrive or iCloud** so it shows up in the Files app. Set up the two shortcuts below once.
+2. **Get the document into Handoff**, either way:
+   - From **Word**: tap Share → **Send a Copy** → **Send to Handoff**. Then open **Handoff** and tap **Paste from Word** (and **Paste** when iOS asks).
+   - From **Files**: open Handoff, tap **Open handoff .docx** and pick the file.
 3. **Tap a bed.** The keyboard comes up; tap its mic to dictate. The preview shows the block's last line and your new line under it. Tap **Insert**.
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
-   - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open your own export again later in the shift (`Handoff 12-7N.docx`), the lines you wrote earlier can be edited, and those beds already show as done. Exporting again keeps the same name, so choose **Replace**.
+   - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.
 4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red.
-5. **Tap Export.** In the share sheet, choose **Save to Files** (same OneDrive folder) or **Word**.
-   - The copy is named for the shift, like `Handoff 10-17N.docx`. Every export in the same session uses that name, so when you export again and save to the same folder, choose **Replace** and you keep one up-to-date file. The original is never changed.
-   - Opening a different document starts a new session and a new name. If you open **Word** instead of **Save to Files**, Word makes its own copy each time.
-6. **Open the export and check it** before relying on it. Then tap **Clear all**.
+5. **Tap Export**, then choose **Save Handoff** in the share sheet. The export has the same name as the file you opened, and the shortcut writes it over that file, so you keep one up-to-date document.
+   - Don't use **Save to Files** for this: iOS never replaces there, it saves a second file named `... 2.docx`. Choosing **Word** in the share sheet also makes a new copy each time.
+6. **Open the document and check it** before relying on it. Then tap **Clear all**.
+
+## iOS Shortcuts (set up once)
+A web app on iPhone can't write over a file in Files and can't appear in Word's share sheet. These two shortcuts, made in the **Shortcuts** app, do those two jobs.
+
+**Save Handoff** (replaces the file when you export)
+1. New shortcut, named `Save Handoff`. Tap ⓘ → turn on **Show in Share Sheet**. Under Share Sheet types, keep only **Files**.
+2. Add **Save File**. It saves the Shortcut Input.
+3. Turn off **Ask Where to Save**, tap the folder and pick the folder the handoff lives in (the OneDrive or iCloud folder).
+4. Turn on **Overwrite If File Exists**.
+
+**Send to Handoff** (brings a document over from Word)
+1. New shortcut, named `Send to Handoff`. Tap ⓘ → turn on **Show in Share Sheet**, types **Files** only.
+2. Add **Base64 Encode** on the Shortcut Input. Set **Line Breaks** to **None**.
+3. Add **Text**. On the first line insert **Shortcut Input**, tap it and choose **Name**. On the second line insert **Base64 Encoded**.
+4. Add **Copy to Clipboard** with that Text. Under its options turn on **Local Only** and set **Expire At** to `In 5 minutes`, so the document doesn't sit on the clipboard or go to your Mac.
+5. Optional: add **Show Notification** saying `Open Handoff and tap Paste from Word`.
+
+Try both with a test document first. If the OneDrive folder can't be picked in Save File, keep the handoff in iCloud Drive instead.
 
 **Tag.** The tag comes from the clock:
 - 06:00–17:59 → D

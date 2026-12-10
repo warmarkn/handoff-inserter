@@ -222,4 +222,20 @@ export async function buildDocx(zip, doc, env, type = 'blob') {
   return zip.generateAsync({ type, mimeType: DOCX_MIME, compression: 'DEFLATE' });
 }
 
+// Text from the clipboard, put there by the "Send to Handoff" iOS Shortcut: an optional
+// first line with the file name, then the .docx as base64 (any line breaks). A .docx is a
+// zip, so its base64 starts with "UEsDB" ("PK\x03\x04"); lines before that are the name.
+export function parseDocxPayload(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim());
+  const start = lines.findIndex((l) => l.startsWith('UEsDB'));
+  if (start < 0) throw new Error('The clipboard has no Word document. In Word, share the file to "Send to Handoff" first.');
+  const b64 = lines.slice(start).join('').replace(/[^A-Za-z0-9+/=]/g, '');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  let name = lines.slice(0, start).filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '').trim() || 'Handoff';
+  if (!/\.docx$/i.test(name)) name += '.docx';
+  return { name, bytes: bytes.buffer };
+}
+
 export { DOCX_MIME };

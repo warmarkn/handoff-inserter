@@ -34,10 +34,3 @@ export function fromISODate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);
 }
-
-// "Handoff 10-17N.docx": shift date + letter. The app fixes this at a session's
-// first export and reuses it, so Save to Files offers Replace on later exports.
-export function exportName(now = new Date()) {
-  const s = shiftFor(now);
-  return `Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter}.docx`;
-}
