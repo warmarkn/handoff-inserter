@@ -40,6 +40,10 @@ const safeJs = js.replace(/<\/script/gi, '<\\/script');
 const out = html.replace('/*__CSS__*/', () => css).replace('/*__JS__*/', () => safeJs);
 await writeFile(new URL('docs/index.html', import.meta.url), out);
 
-const version = createHash('sha256').update(out).digest('hex').slice(0, 12);
+// Icons count too, so a new icon reaches phones that already have the app cached.
+const icons = await Promise.all(['docs/icon-180.png', 'docs/icon-512.png'].map((p) => readFile(new URL(p, import.meta.url))));
+const hash = createHash('sha256').update(out);
+for (const icon of icons) hash.update(icon);
+const version = hash.digest('hex').slice(0, 12);
 await writeFile(new URL('docs/sw.js', import.meta.url), sw.replace('__VERSION__', version));
 console.log(`docs/index.html ${(out.length / 1024).toFixed(0)} KB, sw ${version}`);

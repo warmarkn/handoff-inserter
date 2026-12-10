@@ -1,27 +1,93 @@
-"""Write docs/icon-180.png and docs/icon-512.png (teal square, white document + plus). Stdlib only."""
+"""Write docs/icon-180.png and docs/icon-512.png (teal square, brain seen from above with a
+sword down the midline). Stdlib only; each pixel is supersampled for smooth edges."""
+import math
 import os
 import struct
 import zlib
 
 TEAL = (15, 110, 102)
-WHITE = (255, 255, 255)
+BRAIN = (247, 188, 198)
+BRAIN_EDGE = (150, 62, 84)
+GROOVE = (206, 118, 138)
+BLADE = (228, 233, 238)
+FULLER = (160, 170, 182)
+GOLD = (236, 182, 52)
+GRIP = (92, 56, 30)
+SWORD_EDGE = (22, 32, 42)
 OUT = os.path.join(os.path.dirname(__file__), "..", "docs")
 
+# One hemisphere (the left one); the right is its mirror image.
+CX, CY, RX, RY = 0.335, 0.535, 0.150, 0.255
+BUMP_R = 0.052
+BUMPS = [(CX + 0.92 * RX * math.cos(t), CY + 0.92 * RY * math.sin(t))
+         for t in (math.radians(a) for a in range(95, 275, 22))]
 
-def draw(size):
-    px = [[TEAL] * size for _ in range(size)]
 
-    def rect(x0, y0, x1, y1, color):
-        for y in range(int(y0 * size), int(y1 * size)):
-            for x in range(int(x0 * size), int(x1 * size)):
-                px[y][x] = color
+def hemisphere(u, v, grow):
+    """True if (u, v) is in the left hemisphere, dilated by grow."""
+    if u > 0.476 + grow:
+        return False
+    if ((u - CX) / (RX + grow)) ** 2 + ((v - CY) / (RY + grow)) ** 2 <= 1:
+        return True
+    r2 = (BUMP_R + grow) ** 2
+    return any((u - bx) ** 2 + (v - by) ** 2 <= r2 for bx, by in BUMPS)
 
-    rect(0.27, 0.18, 0.73, 0.82, WHITE)          # page
-    for i, w in enumerate((0.34, 0.34, 0.22)):   # text lines
-        y = 0.30 + i * 0.09
-        rect(0.34, y, 0.34 + w, y + 0.035, TEAL)
-    rect(0.47, 0.57, 0.53, 0.75, TEAL)            # plus
-    rect(0.41, 0.63, 0.59, 0.69, TEAL)
+
+def groove(u, v):
+    """Wavy gyri lines inside the hemisphere."""
+    if u > 0.455:
+        return False
+    if ((u - CX) / (RX * 0.98)) ** 2 + ((v - CY) / (RY * 0.86)) ** 2 > 1:
+        return False
+    for base, phase in ((0.37, 0.0), (0.47, 1.7), (0.57, 3.1), (0.67, 0.9)):
+        if abs(v - (base + 0.016 * math.sin(u * 58 + phase))) < 0.0075:
+            return True
+    return False
+
+
+def sword(u, v, grow):
+    """Colour of the sword at (u, v), dilated by grow, or None."""
+    du = abs(u - 0.5)
+    if (u - 0.5) ** 2 + (v - 0.135) ** 2 <= (0.030 + grow) ** 2:
+        return GOLD                                   # pommel
+    if du <= 0.150 + grow and abs(v - 0.272) <= 0.020 + grow:
+        return GOLD                                   # crossguard
+    if du <= 0.017 + grow and 0.150 - grow <= v <= 0.255:
+        return GRIP                                   # grip
+    if 0.290 - grow <= v <= 0.800 and du <= 0.032 + grow:
+        return FULLER if du <= 0.006 and v <= 0.74 and grow == 0 else BLADE
+    if 0.800 <= v <= 0.890 + grow and du <= 0.032 * (0.890 - v) / 0.090 + grow:
+        return BLADE                                  # point
+    return None
+
+
+def color_at(u, v):
+    hu = u if u <= 0.5 else 1 - u                     # mirror into the left hemisphere
+    c = sword(u, v, 0)
+    if c is not None:
+        return c
+    if sword(u, v, 0.011) is not None:
+        return SWORD_EDGE
+    if hemisphere(hu, v, 0):
+        return GROOVE if groove(hu, v) else BRAIN
+    if hemisphere(hu, v, 0.010):
+        return BRAIN_EDGE
+    return TEAL
+
+
+def draw(size, ss=4):
+    px = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            acc = [0, 0, 0]
+            for sy in range(ss):
+                for sx in range(ss):
+                    c = color_at((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size)
+                    acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]
+            n = ss * ss
+            row.append((round(acc[0] / n), round(acc[1] / n), round(acc[2] / n)))
+        px.append(row)
     return px
 
 
