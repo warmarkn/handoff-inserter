@@ -158,6 +158,10 @@ textarea {
 /* seen / empty markers */
 .bed { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .bed.empty { background: var(--line); color: var(--muted); }
+.bed.open { background: none; color: var(--muted); border: 2px dashed var(--line); }
+.pill.open { background: var(--card); color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+button.danger { color: var(--miss-text); border-color: var(--miss-text); }
+#discharge { margin-top: 16px; }
 .bed .seenmark { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--seen); }
 .bed.seen { box-shadow: inset 0 0 0 2px var(--seen); }
 .pill.empty { background: var(--line); color: var(--muted); }

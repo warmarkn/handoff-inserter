@@ -39,8 +39,8 @@
     </div>
     <div class="summary" id="summary"></div>
     <div class="grid" id="grid"></div>
-    <button id="addBedBtn" class="big" style="margin-top:12px">+ Add patient in a new bed</button>
-    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty.</p>
+    <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
+    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, or to discharge the patient. Tap an open bed to admit.</p>
     <div class="missing" id="missing" hidden>
       <h2>Not found in document</h2>
       <div class="chips" id="missingChips"></div>
@@ -112,6 +112,7 @@
     <ol class="block" id="block"></ol>
     <p class="note" style="margin:8px 0 0">Lines from this shift (marked) can be edited or deleted. Older lines are read-only.</p>
   </div>
+  <button id="discharge" class="big danger">Discharge patient</button>
 </section>
 
 <section id="review" class="screen" hidden>
@@ -120,6 +121,7 @@
     <h1>Review changes</h1>
   </header>
   <p class="todo-warn" id="reviewTodo" hidden></p>
+  <p class="note" id="reviewDoc"></p>
   <p class="note" id="reviewEmpty" hidden>No changes yet.</p>
   <div id="reviewList"></div>
   <button id="reviewExport" class="big primary">Export</button>
@@ -128,12 +130,12 @@
 
 <div class="sheet" id="addBed" hidden>
   <div class="sheet-body" role="dialog" aria-labelledby="addBedTitle">
-    <h2 id="addBedTitle">Add patient in a new bed</h2>
+    <h2 id="addBedTitle">Admit patient</h2>
     <input id="addBedNum" type="number" inputmode="numeric" min="1" max="999" placeholder="Bed number" aria-label="Bed number">
     <textarea id="addBedText" placeholder="Patient line, as on the other bed lines (name, age, ...)" autocapitalize="words" aria-label="Patient line"></textarea>
     <p class="error" id="addBedError" hidden></p>
-    <p class="note">The bed line goes into the document in bed-number order, formatted like the other bed lines. Undo removes it.</p>
-    <button id="addBedSave" class="big primary">Add bed</button>
+    <p class="note">The bed line goes into the document in bed-number order, formatted like the other bed lines. Undo removes it. If the bed has a patient, discharge them first.</p>
+    <button id="addBedSave" class="big primary">Admit</button>
     <button id="addBedCancel" class="big">Cancel</button>
   </div>
 </div>
@@ -148,6 +150,7 @@
     </div>
     <button id="menuEmpty" class="big"></button>
     <button id="menuOpen" class="big">Open bed</button>
+    <button id="menuDischarge" class="big danger">Discharge patient</button>
     <button id="menuCancel" class="big">Cancel</button>
   </div>
 </div>

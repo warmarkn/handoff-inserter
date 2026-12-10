@@ -30,6 +30,7 @@ await mkdir(dl, { recursive: true });
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: process.env.CHROME_PATH ? ['--no-sandbox'] : [] });
 const problems = [];
+const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const check = (cond, msg) => { if (!cond) throw new Error(`FAIL: ${msg}`); console.log(`ok - ${msg}`); };
 
 try {
@@ -151,7 +152,7 @@ assert t[-1] == '10/6N Backfilled note.', t[-1]
 cells = [p.text for tb in d.tables for r in tb.rows for c in r.cells for p in c.paragraphs]
 assert not any('Will be undone' in x for x in cells)
 print('ok')`;
-  check(execFileSync('python3', ['-c', py, path.join(dl, file)]).toString().trim() === 'ok', 'exported docx verified with python-docx');
+  check(execFileSync(PY, ['-c', py, path.join(dl, file)]).toString().trim() === 'ok', 'exported docx verified with python-docx');
 
   await page.tap('#export');
   await page.tap('#reviewExport');
@@ -169,7 +170,7 @@ print('ok')`;
   await page.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `synthetic-handoff\n${b64}`);
   await page.tap('#paste');
   await page.waitForSelector('#loaded:not([hidden]) #grid .bed');
-  check(await page.$eval('#filename', (e) => e.textContent) === 'synthetic-handoff.docx', 'Paste from Word opens the shared document');
+  check(/^synthetic-handoff\.docx · last saved /.test(await page.$eval('#filename', (e) => e.textContent)), 'Paste from Word opens the shared document and shows when it was last saved');
   check(await page.$eval('#grid .bed[data-bed="33"]', (e) => e.classList.contains('done')), 'reopened export: bed 33 shows updated');
   check(!(await page.$eval('#grid .bed[data-bed="72"]', (e) => e.classList.contains('done'))), 'reopened export: older-tag bed 72 not counted');
   await tapBed(72);
@@ -200,7 +201,7 @@ i = next(i for i, x in enumerate(t) if x.endswith(' Extubated, on RA.'))
 assert t[i-1] == 'HPI: fake history for bed 33.', t[i-1]
 assert t[-1] == '10/6N Backfilled note.', t[-1]
 print('ok')`;
-  check(execFileSync('python3', ['-c', py2, path.join(dl, file2)]).toString().trim() === 'ok', 'edit of earlier export verified with python-docx');
+  check(execFileSync(PY, ['-c', py2, path.join(dl, file2)]).toString().trim() === 'ok', 'edit of earlier export verified with python-docx');
 
   // ---------- workflow features ----------
   const isDone = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.classList.contains('done'));
@@ -268,6 +269,35 @@ print('ok')`;
   await page.waitForSelector('#home:not([hidden])');
   check(await isDone(80), 'bed 80 added and updated');
 
+  // Discharge bed 39 from the hold menu: its tile turns open. Undo brings the patient back.
+  const isOpen = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.classList.contains('open'));
+  await hold(39);
+  await page.tap('#menuDischarge');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await isOpen(39), 'discharged bed 39 shows open');
+  check(/1 open/.test(await page.$eval('#summary', (e) => e.textContent)), 'open bed counted in summary');
+  check(await page.$eval('#missing', (e) => e.hidden), 'open bed not listed as missing');
+  await page.tap('#undo');
+  check(!(await isOpen(39)), 'undo puts bed 39 back');
+  // Discharge from the bed screen, then tap the open bed to admit a new patient there.
+  await tapBed(39);
+  await page.$eval('#discharge', (e) => e.scrollIntoView());
+  await page.tap('#discharge');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await isOpen(39), 'discharge from the bed screen');
+  await page.$eval('#grid .bed[data-bed="39"]', (e) => e.scrollIntoView({ block: 'center' }));
+  await page.tap('#grid .bed[data-bed="39"]');
+  await page.waitForSelector('#addBed:not([hidden])');
+  check(await page.$eval('#addBedNum', (e) => e.value) === '39', 'open bed prefills the admit form');
+  await page.type('#addBedText', 'Newadmit, Test 61F');
+  await page.tap('#addBedSave');
+  check(await page.$eval('#bedLine', (e) => e.textContent) === '39 Newadmit, Test 61F', 'admitted patient opens in bed 39');
+  check((await blockText()).length === 0, 'the old patient\'s lines are gone');
+  await page.type('#text', 'Admitted to ICU.');
+  await page.tap('#insert');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await isDone(39) && !(await isOpen(39)), 'bed 39 occupied and updated');
+
   // A colleague edits the shared file meanwhile: the newest copy comes back from Word.
   // Refresh puts this session's changes back on top without losing theirs.
   const colleague = await page.evaluate(async (b64) => {
@@ -284,7 +314,7 @@ print('ok')`;
   await page.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `synthetic-handoff\n${colleague}`);
   await page.tap('#refresh');
   await page.waitForFunction(() => /Put back/.test(document.getElementById('toast').textContent));
-  check(await isDone(31) && await isDone(44) && await isDone(80) && await isDone(33), 'refresh kept this session\'s entries');
+  check(await isDone(31) && await isDone(44) && await isDone(80) && await isDone(33) && await isDone(39), 'refresh kept this session\'s entries');
   await tapBed(36);
   check((await blockText()).some((t) => t.endsWith('Colleague was here.')), 'refresh kept the colleague\'s edit');
   await backHome();
@@ -307,8 +337,35 @@ assert sum(1 for x in t if x.endswith(' Extubated, on RA.')) == 1
 assert any(x.endswith(' Seen. No acute events.') for x in t)
 i = t.index('44 Newpatient, Test 50M'); assert t[i+1].endswith(' Admitted.'), t[i+1]
 i = t.index('80 Overflow, Test 70F'); assert t[i+1].endswith(' Boarding in ED.'), t[i+1]
+i = t.index('39 Newadmit, Test 61F'); assert t[i+1].endswith(' Admitted to ICU.'), t[i+1]
+assert 'HPI: fake history for bed 39.' not in t
 print('ok')`;
-  check(execFileSync('python3', ['-c', py3, path.join(dl, file3)]).toString().trim() === 'ok', 'refreshed export verified with python-docx');
+  check(execFileSync(PY, ['-c', py3, path.join(dl, file3)]).toString().trim() === 'ok', 'refreshed export verified with python-docx');
+
+  // A colleague discharged bed 33 and admitted someone else there. Refresh must not put this
+  // session's bed 33 line under the new patient; it lists it to redo instead.
+  await tapBed(33);
+  const bed33 = await page.$eval('#bedLine', (e) => e.textContent);
+  await backHome();
+  const swapped = await page.evaluate(async (b64, oldLine) => {
+    const zip = await JSZip.loadAsync(Uint8Array.from(atob(b64.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
+    const xml = await zip.file('word/document.xml').async('string');
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (!xml.includes(esc(oldLine))) return null;
+    zip.file('word/document.xml', xml.replace(esc(oldLine), '33 Swapped, Patient 80F'));
+    return zip.generateAsync({ type: 'base64' });
+  }, colleague, bed33);
+  check(swapped !== null, 'built a copy with a different patient in bed 33');
+  await page.evaluate((t) => { navigator.clipboard.readText = async () => t; }, `synthetic-handoff\n${swapped}`);
+  await page.tap('#refresh');
+  await page.waitForSelector('#notice:not([hidden])');
+  check(/bed 33 has a different patient line/.test(await page.$eval('#noticeItems', (e) => e.textContent)), 'refresh lists the bed 33 line instead of adding it to the new patient');
+  await tapBed(33);
+  check(await page.$eval('#bedLine', (e) => e.textContent) === '33 Swapped, Patient 80F', 'bed 33 shows the new patient');
+  // The session's edit of bed 33 ("... on RA.") was for the old patient: not applied.
+  const b33 = await blockText();
+  check(!b33.some((t) => t.endsWith(' Extubated, on RA.')) && b33.some((t) => t.endsWith(' Extubated, on 2L NC.')), 'the edit for the old patient was not applied to bed 33');
+  await backHome();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {
