@@ -62,6 +62,14 @@ Tag = `M/D` + shift letter, no space between date and letter, single space befor
 - Beds missing from the document are flagged separately.
 - Checks reset when a new document is loaded.
 
+## Workflow aids (Dec 2026)
+- Refresh from Word: load the newest copy and replay this session's changes onto it, matching lines by bed and text. Changes already in that copy are skipped; ones that can't be placed are listed, never guessed.
+- Insert & next, previous/next bed buttons and swipe.
+- Long-press bed menu: Seen, Note pended / Note signed, Empty this shift. Phone-only marks keyed to the shift tag; never written to the document.
+- Review screen before export: every pending change by bed, and beds not updated.
+- Quick phrases, editable, stored on the phone.
+- Add a patient in a new bed: a bed paragraph inserted in ascending order with the neighbouring bed line's formatting. Numbers outside 31–72 are remembered on the phone so detection finds them later.
+
 ## UI notes
 - Single-column, large tap targets, one bed's entry screen at a time.
 - Bed list as a scrollable grid or list with status (updated / not updated).

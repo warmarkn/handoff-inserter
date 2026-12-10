@@ -13,8 +13,13 @@ Everything runs on the phone. There are no network calls (a CSP `connect-src 'no
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
    - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.
+   - **Insert & next** inserts and opens the next bed that still needs an entry. **‹ ›** at the top, or a swipe left or right, moves between beds.
+   - **Quick phrases** under the text box add a phrase you use often. **Edit phrases** changes the list (one per line, kept on the phone).
 4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red.
-5. **Tap Export**, then choose **Save Handoff** in the share sheet. The export has the same name as the file you opened, and the shortcut writes it over that file, so you keep one up-to-date document.
+   - **Hold a bed** for its menu: **Seen**, **Note pended**, **Note signed** and **Empty this shift**. Seen shows a blue outline, notes show a P or S badge, and an empty bed turns grey and no longer counts as not updated. These marks stay on the phone (they are never written into the document) and reset when the shift changes or you tap Clear all.
+   - **+ Add patient in a new bed** adds a bed line (number + patient line) in bed-number order, formatted like the other bed lines. Tap a red missing bed to fill that number. Numbers outside 31–72 work too; the phone remembers them so they are found again next time.
+   - **Refresh from Word**: if anyone else edits the handoff, share the newest copy to **Send to Handoff** and tap Refresh from Word before exporting. It loads that copy and puts your changes back on top, so theirs aren't overwritten. Anything that no longer fits (for example a line you edited that they changed) is listed for you to redo. Opening or pasting a newer copy of the same file offers the same thing.
+5. **Tap Export**. The review screen lists every line you added, edited or deleted, bed by bed, and the beds still not updated. Tap **Export** there, then choose **Save Handoff** in the share sheet. The export has the same name as the file you opened, and the shortcut writes it over that file, so you keep one up-to-date document.
    - Don't use **Save to Files** for this: iOS never replaces there, it saves a second file named `... 2.docx`. Choosing **Word** in the share sheet also makes a new copy each time.
 6. **Open the document and check it** before relying on it. Then tap **Clear all**.
 

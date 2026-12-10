@@ -8,7 +8,7 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 
 export const BED_MIN = 31;
 export const BED_MAX = 72;
-const BED_RE = /^\s*(\d{2})\s/;
+const BED_RE = /^\s*(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;
 const isFallback = (n) => n.nodeType === 1 && n.namespaceURI === MC && n.localName === 'Fallback';
@@ -76,10 +76,11 @@ function firstTextRun(p) {
   return found;
 }
 
-// Bed starts are paragraphs beginning with 31-72 + whitespace, strictly ascending.
+// Bed starts are paragraphs beginning with 31-72 (or a number in `extra`, beds the user
+// added outside the usual range) + whitespace, strictly ascending.
 // Stray matches ("40 mg" inside bed 35) are dropped by keeping the longest
 // strictly increasing subsequence; ties prefer the majority bed formatting.
-export function detectBeds(doc) {
+export function detectBeds(doc, extra = new Set()) {
   const paras = collectParagraphs(doc);
   const texts = paras.map(paraText);
   const cands = [];
@@ -87,7 +88,7 @@ export function detectBeds(doc) {
     const m = BED_RE.exec(t);
     if (!m) return;
     const bed = Number(m[1]);
-    if (bed >= BED_MIN && bed <= BED_MAX) cands.push({ bed, index: i, sig: signature(paras[i]) });
+    if ((bed >= BED_MIN && bed <= BED_MAX) || extra.has(bed)) cands.push({ bed, index: i, sig: signature(paras[i]) });
   });
 
   const counts = {};
@@ -168,6 +169,24 @@ export function insertEntry(doc, scan, bed, line) {
   return p;
 }
 
+// A new bed paragraph (`line` starts with the bed number) at its place in ascending order,
+// formatted like the neighbouring bed line. Returns the inserted node (for undo).
+export function insertBed(doc, scan, bed, line) {
+  if (!scan.beds.length) throw new Error('No bed lines to place the new bed next to.');
+  if (scan.beds.some((b) => b.bed === bed)) throw new Error(`Bed ${bed} is already in the document.`);
+  const next = scan.beds.find((b) => b.bed > bed);
+  if (next) {
+    const p = buildPara(doc, next.para, line);
+    next.para.parentNode.insertBefore(p, next.para);
+    return p;
+  }
+  const last = scan.beds[scan.beds.length - 1];
+  const p = buildPara(doc, last.para, line);
+  const after = anchorFor(scan, last.bed).para;
+  after.parentNode.insertBefore(p, after.nextSibling);
+  return p;
+}
+
 export function removeEntry(node) {
   if (node.parentNode) node.parentNode.removeChild(node);
 }
@@ -204,6 +223,36 @@ export function deleteEntry(node) {
 
 export function restoreEntry({ node, parent, next }) {
   parent.insertBefore(node, next);
+}
+
+// Work out how one saved change applies to a different (newer) copy of the document,
+// e.g. after a colleague edited the shared file. Paragraph indexes shift between copies,
+// so lines are matched by bed and exact text. `used` holds paragraphs that earlier changes
+// already account for (the caller adds the lines it inserts), so an added line is only
+// counted as present when the newer copy has a copy of it that nothing else claimed.
+//   { status: 'apply', op }    apply op (index rewritten for this copy)
+//   { status: 'present', para } the newer copy already has this change (an earlier export)
+//   { status: 'failed', reason } it can't be applied; tell the user
+export function resolveOp(scan, op, used = new Set()) {
+  if (op.kind === 'bed') {
+    const b = scan.beds.find((x) => x.bed === op.bed);
+    if (!b) return { status: 'apply', op };
+    return paraText(b.para) === op.line ? { status: 'present', para: b.para } : { status: 'failed', reason: `bed ${op.bed} is already in the newer copy with a different patient` };
+  }
+  if (!scan.beds.some((b) => b.bed === op.bed)) return { status: 'failed', reason: `bed ${op.bed} is not in the newer copy` };
+  const all = blockLines(scan, op.bed);
+  const free = all.filter((l) => !used.has(l.para));
+  const claim = (l) => { used.add(l.para); return l; };
+  if (op.kind === 'add') {
+    const hit = free.find((l) => l.text === op.line);
+    return hit ? { status: 'present', para: claim(hit).para } : { status: 'apply', op };
+  }
+  const target = all.find((l) => l.index === op.index && l.text === op.prev) || all.find((l) => l.text === op.prev);
+  if (target) return { status: 'apply', op: { ...op, index: target.index } };
+  if (op.kind === 'delete') return { status: 'present', para: null };
+  const done = free.find((l) => l.text === op.line);
+  if (done) return { status: 'present', para: claim(done).para };
+  return { status: 'failed', reason: `the line you edited in bed ${op.bed} was changed or removed in the newer copy` };
 }
 
 export async function openDocx(JSZip, data, env) {
