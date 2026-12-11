@@ -905,16 +905,37 @@ async function buildDocx(zip, doc, env, type = 'blob', modified = null) {
 // first line with the file name, then the .docx as base64 (any line breaks). A .docx is a
 // zip, so its base64 starts with "UEsDB" ("PK\x03\x04"); lines before that are the name.
 function parseDocxPayload(text) {
-  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim());
-  const start = lines.findIndex((l) => l.startsWith('UEsDB'));
-  if (start < 0) throw new Error('The clipboard has no Word document. In Word, share the file to "Send to Handoff" first.');
-  const b64 = lines.slice(start).join('').replace(/[^A-Za-z0-9+/=]/g, '');
-  const bin = atob(b64);
+  const t = String(text || '');
+  // The base64 may sit on the same line as the name, or on its own line(s).
+  const m = /(^|[^A-Za-z0-9+/])UEsDB/.exec(t);
+  if (!m) throw new Error(payloadProblem(t));
+  const at = m.index + m[1].length;
+  const b64 = t.slice(at).replace(/[^A-Za-z0-9+/=]/g, '');
+  let bin;
+  try { bin = atob(b64); } catch {
+    throw new Error('The document on the clipboard is cut off or damaged. Run Send to Handoff again.');
+  }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  let name = lines.slice(0, start).filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '').trim() || 'Handoff';
+  let name = t.slice(0, at).replace(/\s+/g, ' ').replace(/[\\/:*?"<>|]/g, '').trim() || 'Handoff';
   if (!/\.docx$/i.test(name)) name += '.docx';
   return { name, bytes: bytes.buffer };
+}
+
+// Says what the clipboard holds instead (without showing it: it may contain PHI), so a
+// wrong Send to Handoff shortcut can be fixed.
+function payloadProblem(t) {
+  const s = t.trim();
+  const fix = ' See "Send to Handoff" in the README.';
+  if (!s) return 'The clipboard is empty. Run Send to Handoff from Word, then tap Paste within 5 minutes.';
+  if (/(^|[^A-Za-z0-9+/])JVBERi/.test(s)) return 'The clipboard has a PDF, not a Word document. In Word use Send a Copy and choose Word Document.';
+  if (/^https?:\/\//i.test(s)) return 'The clipboard has a link, not the document. In Word use Send a Copy (not Copy Link), then Send to Handoff.';
+  const words = s.split(/\s+/);
+  const b64ish = words.filter((w) => w.length >= 40 && /^[A-Za-z0-9+/=]+$/.test(w));
+  if (!b64ish.length) {
+    return `The clipboard has ordinary text (${s.length} characters), not an encoded document. The shortcut needs Base64 Encode, and its Text must contain Base64 Encoded.` + fix;
+  }
+  return 'The clipboard has encoded data, but it is not a Word document. Base64 Encode must use the Shortcut Input (the file Word shared).' + fix;
 }
 
 
@@ -1896,7 +1917,14 @@ async function loadIncoming(name, bytes) {
 
 async function readClipboardDoc() {
   if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('This browser cannot read the clipboard. Use Open handoff .docx instead.');
-  return parseDocxPayload(await navigator.clipboard.readText());
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch (e) {
+    if (e.name === 'NotAllowedError') throw new Error('iOS did not allow reading the clipboard. Tap Paste from Word again, then tap Paste in the bubble iOS shows.');
+    throw e;
+  }
+  return parseDocxPayload(text);
 }
 
 // ---------- wiring ----------

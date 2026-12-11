@@ -45,6 +45,13 @@ A web app on iPhone can't write over a file in Files and can't appear in Word's 
 
 Try both with a test document first. If the OneDrive folder can't be picked in Save File, keep the handoff in iCloud Drive instead.
 
+**If Paste from Word says there's no Word document**, the message says what it found instead:
+- *Clipboard is empty*: the shortcut didn't run to the end, or the clipboard expired. Check that **Expire At** really reads `In 5 minutes` (an empty or past date clears it at once); if unsure, turn Expire At off.
+- *Ordinary text*: Copy to Clipboard is copying the wrong thing. It must copy the **Text** from step 3, and that Text must contain **Base64 Encoded** (not Shortcut Input itself).
+- *Encoded data, but not a Word document*: Base64 Encode is encoding something other than the shared file. Its input must be **Shortcut Input**.
+- *A PDF* or *a link*: in Word use **Send a Copy** with the **Word Document** format.
+To check the shortcut with a test document, run it from Word, then paste into a new note: the note should show the file name followed by text starting `UEsDB`. Name and code on the same line is fine.
+
 **Tag.** The tag comes from the clock:
 - 06:00–17:59 → D
 - 18:00–23:59 → N
