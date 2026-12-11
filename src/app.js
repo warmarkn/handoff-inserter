@@ -1,6 +1,6 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
-  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, dischargeBed, restoreBed, docModified,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
 import { shiftFor, formatTag, toISODate, fromISODate, prevShift, lineTag, recentLines } from './tag.js';
@@ -192,7 +192,7 @@ function applyOp(s, op) {
 
 function revertOp(s, op, rec) {
   if (op.kind === 'add' || op.kind === 'bed') {
-    removeEntry(rec.node);
+    (op.kind === 'bed' ? removeBed : removeEntry)(rec.node);
     s.mine.delete(rec.node);
   } else if (op.kind === 'discharge') {
     restoreBed(rec);

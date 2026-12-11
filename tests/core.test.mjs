@@ -7,7 +7,7 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
-  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed,
+  blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, removeBed, resolveOp, insertBed,
   dischargeBed, restoreBed, docModified,
 } from '../src/core.js';
 
@@ -252,6 +252,36 @@ test('resolveOp carries changes onto a newer copy, skipping ones it already has'
   // New bed: applies when absent, present when the same line is there.
   assert.equal(resolveOp(scan, { kind: 'bed', bed: 44, line: '44 New, Pt' }, used).status, 'apply');
   assert.equal(resolveOp(scan, { kind: 'bed', bed: 33, line: 'nope' }, used).status, 'failed');
+});
+
+test('admitting a patient adds a dividing line below it, and undo removes it', async () => {
+  const { doc } = await load();
+  const scan = detectBeds(doc);
+  const before = scan.paras.length;
+  const p = insertBed(doc, scan, 44, '44 Newpatient, Test 50M');
+  // Paragraph layout (no divider in the fixture): a ruled empty line between 44 and 45.
+  const rule = p.nextSibling;
+  assert.equal(rule.localName, 'p');
+  assert.equal(paraText(rule), '');
+  assert.ok(rule.getElementsByTagNameNS(W, 'bottom').length === 1);
+  assert.equal(paraText(rule.nextSibling).split(' ')[0], '45');
+  removeBed(p);
+  assert.equal(detectBeds(doc).paras.length, before);
+
+  // Table layout (beds 50-55 are one row each): the new patient gets a row of its own.
+  let s2 = detectBeds(doc);
+  const tr = (para) => { let a = para.parentNode; while (a.localName !== 'tr') a = a.parentNode; return a; };
+  const row53 = tr(s2.beds.find((b) => b.bed === 53).para);
+  dischargeBed(doc, s2, 52);
+  s2 = detectBeds(doc);
+  const rows = row53.parentNode.getElementsByTagNameNS(W, 'tr').length;
+  const p52 = insertBed(doc, s2, 52, '52 Newpatient, Test 60F');
+  assert.notEqual(tr(p52), row53);
+  assert.equal(tr(p52).nextSibling, row53);
+  assert.equal(row53.parentNode.getElementsByTagNameNS(W, 'tr').length, rows + 1);
+  assert.equal(detectBeds(doc).beds.find((b) => b.bed === 52).para, p52);
+  removeBed(p52);
+  assert.equal(row53.parentNode.getElementsByTagNameNS(W, 'tr').length, rows);
 });
 
 test('insertBed places a new bed in order with bed-line formatting; extra beds are detected', async () => {
