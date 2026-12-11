@@ -883,7 +883,14 @@ async function loadIncoming(name, bytes) {
 
 async function readClipboardDoc() {
   if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('This browser cannot read the clipboard. Use Open handoff .docx instead.');
-  return parseDocxPayload(await navigator.clipboard.readText());
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch (e) {
+    if (e.name === 'NotAllowedError') throw new Error('iOS did not allow reading the clipboard. Tap Paste from Word again, then tap Paste in the bubble iOS shows.');
+    throw e;
+  }
+  return parseDocxPayload(text);
 }
 
 // ---------- wiring ----------

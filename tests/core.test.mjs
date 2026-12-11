@@ -196,7 +196,17 @@ test('clipboard payload from the Send to Handoff shortcut', async () => {
   // No name line, name already has .docx, no line breaks.
   assert.equal(parseDocxPayload(b64).name, 'Handoff.docx');
   assert.equal(parseDocxPayload(`Unit 7.docx\n${b64}`).name, 'Unit 7.docx');
-  assert.throws(() => parseDocxPayload('just some copied text'), /no Word document/);
+  // Name and base64 on one line (Text action without a line break), and a trailing space.
+  const one = parseDocxPayload(`Handoff 12-9N ${b64} `);
+  assert.equal(one.name, 'Handoff 12-9N.docx');
+  assert.deepEqual(Buffer.from(one.bytes), bytes);
+  // Each wrong shortcut gets an error that says what is on the clipboard instead.
+  assert.throws(() => parseDocxPayload(''), /clipboard is empty/);
+  assert.throws(() => parseDocxPayload('   \n'), /clipboard is empty/);
+  assert.throws(() => parseDocxPayload('just some copied text'), /ordinary text \(21 characters\)/);
+  assert.throws(() => parseDocxPayload('https://onedrive.live.com/x'), /a link/);
+  assert.throws(() => parseDocxPayload(`Handoff\n${Buffer.from('%PDF-1.7 fake pdf body here').toString('base64')}`), /a PDF/);
+  assert.throws(() => parseDocxPayload(`Handoff\n${Buffer.from('Bed 31 plain text of the document, longer than forty').toString('base64')}`), /encoded data, but it is not a Word document/);
 });
 
 test('resolveOp carries changes onto a newer copy, skipping ones it already has', async () => {
