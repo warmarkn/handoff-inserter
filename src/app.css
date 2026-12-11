@@ -216,3 +216,19 @@ button.link.small { font-size: 14px; min-height: 32px; margin-top: 2px; }
 button.chip { border: none; min-height: 36px; }
 #addBed input { width: 100%; font: inherit; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0 12px; margin-bottom: 8px; }
 #addBed textarea { min-height: 80px; margin-bottom: 4px; }
+
+/* summary, since last shift, daily checklist */
+.summaryCard .summaryText { margin: 4px 0 0; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.summaryCard .summaryText.open { display: block; -webkit-line-clamp: unset; }
+.sinceCard .block { max-height: 40vh; overflow-y: auto; }
+.checkHead { display: flex; align-items: center; justify-content: space-between; }
+.checks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.checks .check { text-align: left; font-size: 15px; min-height: 40px; }
+.checks .check[aria-pressed=true] { color: var(--done-text); border-color: var(--done-text); }
+#checkEditor textarea { min-height: 150px; margin-top: 6px; }
+#checkEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#checkEditor .editRow button { flex: 1; }
+.bed .checkmark { position: absolute; bottom: 3px; right: 6px; font-size: 10px; font-weight: 700; }
+.bed .checkmark.all { color: var(--done-text); }
+.bed .checkmark ~ .seenmark { right: auto; left: 6px; }

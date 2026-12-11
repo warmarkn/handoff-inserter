@@ -10,6 +10,8 @@ Everything runs on the phone. There are no network calls (a CSP `connect-src 'no
    - From **Word**: tap Share → **Send a Copy** → **Send to Handoff**. Then open **Handoff** and tap **Paste from Word** (and **Paste** when iOS asks).
    - From **Files**: open Handoff, tap **Open handoff .docx** and pick the file.
 3. **Tap a bed.** The keyboard comes up; tap its mic to dictate. The preview shows the block's last line and your new line under it. Tap **Insert**.
+   - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
+   - **Daily checklist** (under Mark seen): tick SAT/SBT, sedation, lines, prophylaxis, glucose, antibiotics, code status and family update as you go. **Edit list** changes the items. Ticks stay on the phone, never go into the document and reset at shift change; the grid shows progress such as 5/8.
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
    - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.

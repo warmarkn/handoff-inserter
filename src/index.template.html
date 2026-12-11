@@ -69,6 +69,15 @@
     </div>
   </header>
   <p class="bedline" id="bedLine"></p>
+  <div class="card summaryCard" id="summaryCard" hidden>
+    <div class="label note">Summary</div>
+    <p class="summaryText" id="summaryText"></p>
+  </div>
+  <div class="card sinceCard">
+    <div class="label note" id="sinceLabel">Since last shift</div>
+    <p class="note" id="sinceEmpty" hidden></p>
+    <ol class="block" id="since"></ol>
+  </div>
 
   <div class="tagrow">
     <span class="tag" id="tag"></span>
@@ -104,6 +113,19 @@
   <div class="markRow">
     <button id="seenToggle" aria-pressed="false">Mark seen</button>
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
+  </div>
+
+  <div class="card" id="checkCard">
+    <div class="checkHead">
+      <span class="label note" id="checkLabel">Daily checklist</span>
+      <button class="link small" id="checkEdit">Edit list</button>
+    </div>
+    <div class="checks" id="checks"></div>
+    <div id="checkEditor" hidden>
+      <div class="note">One item per line. Ticks stay on this phone and reset at shift change.</div>
+      <textarea id="checkList" autocapitalize="sentences"></textarea>
+      <div class="editRow"><button id="checkSave" class="primary">Save</button><button id="checkCancel">Cancel</button></div>
+    </div>
   </div>
 
   <div class="card">

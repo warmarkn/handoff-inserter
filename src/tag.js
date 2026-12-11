@@ -34,3 +34,30 @@ export function fromISODate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);
 }
+
+// The shift before `s`: D on a day follows N of the day before; N follows D of the same day.
+export function prevShift(s) {
+  if (s.letter === 'N') return { date: s.date, letter: 'D' };
+  return { date: new Date(s.date.getFullYear(), s.date.getMonth(), s.date.getDate() - 1), letter: 'N' };
+}
+
+// Leading tag of a line ("10/16D ..."), or null.
+const LEAD_TAG = /^(\d{1,2}\/\d{1,2}[DN])(?=[\s:.,-]|$)/;
+export function lineTag(text) {
+  const m = LEAD_TAG.exec(text);
+  return m ? m[1] : null;
+}
+
+// Lines written in any of `tags`. An untagged line belongs to the tagged line above it
+// (a multi-paragraph entry); untagged lines before the first tag (the summary) don't count.
+export function recentLines(lines, tags) {
+  const want = new Set(tags);
+  const out = [];
+  let inRecent = false;
+  for (const l of lines) {
+    const t = lineTag(l.text);
+    if (t) inRecent = want.has(t);
+    if (inRecent) out.push(l);
+  }
+  return out;
+}

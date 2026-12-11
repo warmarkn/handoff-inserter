@@ -30,3 +30,24 @@ test('no leading zeros', () => {
 test('ISO date round trip', () => {
   assert.equal(toISODate(fromISODate('2026-02-09')), '2026-02-09');
 });
+
+test('previous shift', async () => {
+  const { prevShift } = await import('../src/tag.js');
+  const tagOf = (s) => formatTag(s.date, s.letter);
+  assert.equal(tagOf(prevShift({ date: fromISODate('2026-10-16'), letter: 'D' })), '10/15N');
+  assert.equal(tagOf(prevShift({ date: fromISODate('2026-10-16'), letter: 'N' })), '10/16D');
+  assert.equal(tagOf(prevShift({ date: fromISODate('2026-03-01'), letter: 'D' })), '2/28N');
+  assert.equal(tagOf(prevShift({ date: fromISODate('2027-01-01'), letter: 'D' })), '12/31N');
+});
+
+test('recent lines: tagged lines and their untagged continuations, not the summary', async () => {
+  const { recentLines, lineTag } = await import('../src/tag.js');
+  assert.equal(lineTag('10/16D Extubated.'), '10/16D');
+  assert.equal(lineTag('10/16N: febrile'), '10/16N');
+  assert.equal(lineTag('10/16 mg'), null);
+  assert.equal(lineTag('40 mg IV'), null);
+  const lines = ['Summary: 60M septic shock', '10/14D old', 'old more', '10/15N fever', 'cultures sent', '10/16D on RA', 'plan']
+    .map((text) => ({ text }));
+  assert.deepEqual(recentLines(lines, ['10/16D', '10/15N']).map((l) => l.text), ['10/15N fever', 'cultures sent', '10/16D on RA', 'plan']);
+  assert.deepEqual(recentLines(lines, ['10/20D']), []);
+});

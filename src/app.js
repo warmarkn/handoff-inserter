@@ -3,7 +3,7 @@ import {
   replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, dischargeBed, restoreBed, docModified,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
-import { shiftFor, formatTag, toISODate, fromISODate } from './tag.js';
+import { shiftFor, formatTag, toISODate, fromISODate, prevShift, lineTag, recentLines } from './tag.js';
 /* global JSZip */
 
 const env = { DOMParser, XMLSerializer };
@@ -294,6 +294,34 @@ function setNote(bed, v) {
   setMarked(LS_SIGNED, bed, v === 'signed');
 }
 
+// Daily checklist: the items (editable, like quick phrases) and, per bed, the items ticked
+// this shift: { bed: { tag, done: [item] } }. Phone only, never written to the document;
+// ticks lapse when the shift changes, like Seen.
+const LS_CHECKLIST = 'handoff.checklist', LS_CHECKS = 'handoff.checks';
+const DEFAULT_CHECKLIST = [
+  'SAT / SBT',
+  'Sedation, delirium (RASS, CAM-ICU)',
+  'Lines, drains, Foley: still needed?',
+  'DVT and GI prophylaxis',
+  'Glucose and nutrition',
+  'Antibiotics: day, de-escalate?',
+  'Code status confirmed',
+  'Family updated',
+];
+const checklist = () => readLS(LS_CHECKLIST, DEFAULT_CHECKLIST);
+function ticked(bed) {
+  const e = readLS(LS_CHECKS, {})[bed];
+  if (!e || e.tag !== clockTag()) return [];
+  const items = new Set(checklist());
+  return e.done.filter((i) => items.has(i));
+}
+function setTicked(bed, done) {
+  const now = clockTag();
+  const all = Object.fromEntries(Object.entries(readLS(LS_CHECKS, {})).filter(([, v]) => v.tag === now));
+  if (done.length) all[bed] = { tag: now, done }; else delete all[bed];
+  writeLS(LS_CHECKS, all);
+}
+
 // 'done' (has a line from this shift), 'empty' (marked empty) or 'todo'.
 function bedStatus(bed, tags = shiftTags()) {
   if (ownLines(bed, tags).length) return 'done';
@@ -403,6 +431,14 @@ function renderHome() {
       nm.textContent = note === 'signed' ? 'S' : 'P';
       nm.title = `Note ${note}`;
       btn.append(nm);
+    }
+    const nt = ticked(b).length, nc = checklist().length;
+    if (nt) {
+      const cm = document.createElement('span');
+      cm.className = 'checkmark' + (nt >= nc ? ' all' : '');
+      cm.textContent = `${nt}/${nc}`;
+      btn.append(cm);
+      btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, checklist ${nt} of ${nc}`);
     }
     if (seenB) {
       btn.classList.add('seen');
@@ -531,6 +567,7 @@ function openBed(bed) {
   $('text').value = S.drafts[bed] || '';
   $('overridePanel').hidden = !override;
   $('phraseEditor').hidden = true;
+  $('checkEditor').hidden = true;
   $('bedPrev').disabled = adjacentBed(bed, -1) === null;
   $('bedNext').disabled = adjacentBed(bed, 1) === null;
   renderBed();
@@ -563,7 +600,9 @@ function holdTop(ms = 800) {
 
 function renderBed() {
   renderPreview();
+  renderSummary();
   renderBlock();
+  renderChecks();
   renderEmpty();
   renderPhrases();
 }
@@ -577,6 +616,59 @@ function renderEmpty() {
   $('emptyToggle').hidden = has && !empty;
   $('emptyToggle').textContent = empty ? '✓ Empty (undo)' : 'Empty this shift';
   $('emptyToggle').setAttribute('aria-pressed', empty);
+}
+
+// The first paragraph under the bed line is usually the patient summary: show it at the
+// top. Under it, what was written last shift and this shift (overnight events on day
+// rounds), oldest first, so the bed screen opens with what changed.
+function renderSummary() {
+  const lines = blockLines(S.scan, currentBed);
+  const first = lines[0];
+  const summary = first && !lineTag(first.text) ? first : null;
+  $('summaryCard').hidden = !summary;
+  $('summaryText').textContent = summary ? summary.text : '';
+  $('summaryText').classList.remove('open');
+
+  const cur = currentShift();
+  const prev = prevShift(cur);
+  const tags = [...new Set([formatTag(prev.date, prev.letter), formatTag(cur.date, cur.letter), ...shiftTags()])];
+  const recent = recentLines(lines, tags);
+  // Lines added this session always count, whatever they start with.
+  const shown = lines.filter((l) => recent.includes(l) || (S.mine.has(l.para) && l !== summary));
+  const prevTag = formatTag(prev.date, prev.letter);
+  $('sinceLabel').textContent = `Since last shift (${prevTag} on)`;
+  $('sinceEmpty').hidden = shown.length > 0;
+  $('sinceEmpty').textContent = `Nothing written since ${prevTag}.`;
+  const list = $('since');
+  list.innerHTML = '';
+  for (const l of shown) {
+    const li = document.createElement('li');
+    li.className = 'line' + (isMine(l) ? ' mine' : '');
+    const span = document.createElement('span');
+    span.className = 'text';
+    span.textContent = l.text;
+    li.append(span);
+    list.append(li);
+  }
+}
+
+function renderChecks() {
+  const items = checklist();
+  const done = new Set(ticked(currentBed));
+  $('checkLabel').textContent = `Daily checklist ${done.size}/${items.length}`;
+  const box = $('checks');
+  box.innerHTML = '';
+  for (const item of items) {
+    const b = button(`${done.has(item) ? '☑' : '☐'} ${item}`, 'check');
+    b.setAttribute('aria-pressed', done.has(item));
+    b.onclick = () => {
+      const now = new Set(ticked(currentBed));
+      if (now.has(item)) now.delete(item); else now.add(item);
+      setTicked(currentBed, items.filter((i) => now.has(i)));
+      renderChecks();
+    };
+    box.append(b);
+  }
 }
 
 // ---------- quick phrases ----------
@@ -748,6 +840,7 @@ $('addBedSave').onclick = () => {
   setSeen(bed, false);
   setNote(bed, null);
   setEmptyBed(bed, false);
+  setTicked(bed, []);
   openBed(bed);
   toast(`Admitted to bed ${bed}`);
 };
@@ -1017,6 +1110,20 @@ $('phraseSave').onclick = () => {
   renderPhrases();
 };
 $('phraseCancel').onclick = () => { $('phraseEditor').hidden = true; };
+
+$('summaryText').onclick = () => $('summaryText').classList.toggle('open');
+$('checkEdit').onclick = () => {
+  $('checkList').value = checklist().join('\n');
+  $('checkEditor').hidden = false;
+  $('checkList').focus();
+};
+$('checkSave').onclick = () => {
+  const items = [...new Set($('checkList').value.split('\n').map((l) => l.trim()).filter(Boolean))];
+  writeLS(LS_CHECKLIST, items.length ? items : DEFAULT_CHECKLIST);
+  $('checkEditor').hidden = true;
+  renderChecks();
+};
+$('checkCancel').onclick = () => { $('checkEditor').hidden = true; };
 
 $('tagEdit').onclick = () => {
   $('overridePanel').hidden = !$('overridePanel').hidden;
