@@ -68,11 +68,17 @@ try {
     'opening a bed keeps the bed title in view');
   await page.waitForSelector('#bed:not([hidden])');
   check(await page.$eval('#prevLine', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'preview shows last body line');
+  check(await page.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'summary shows the first paragraph');
+  check(await page.$eval('#sinceEmpty', (e) => !e.hidden), 'since last shift is empty before any entry');
+  // Daily checklist: tick two items; the grid shows 2/8 (checked after Insert below).
+  await page.$$eval('#checks .check', (bs) => { bs[0].click(); bs[3].click(); });
+  check(await page.$eval('#checkLabel', (e) => e.textContent) === 'Daily checklist 2/8', 'checklist ticks counted');
   await page.type('#text', 'Extubated, tolerating RA.');
   const preview = await page.$eval('#newLine', (e) => e.textContent);
   check(/^\d{1,2}\/\d{1,2}[DN] Extubated, tolerating RA\.$/.test(preview), `preview line "${preview}"`);
   await page.tap('#insert');
   await page.waitForSelector('#home:not([hidden])');
+  check(await page.$eval('#grid .bed[data-bed="33"] .checkmark', (e) => e.textContent) === '2/8', 'grid shows checklist progress');
   check(await page.$$eval('#grid .bed.done', (e) => e.length) === 1, 'bed 33 marked updated');
 
   // Reopen bed 33: the whole block is listed and only this session's line is editable.
@@ -81,6 +87,9 @@ try {
   const lines = await blockText();
   check(lines.length >= 2 && lines.at(-2) === 'HPI: fake history for bed 33.' && lines.at(-1).endsWith(' Extubated, tolerating RA.'), `full block shown (${lines.length} lines)`);
   check(await page.$$eval('#block .line .edit', (e) => e.length) === 1, 'only the new line has Edit');
+  const since = await page.$$eval('#since .line .text', (els) => els.map((e) => e.textContent));
+  check(since.length === 1 && since[0].endsWith(' Extubated, tolerating RA.'), 'since last shift lists the new line');
+  await page.screenshot({ path: path.join(dl, 'bed33.png'), fullPage: true });
   await page.tap('#block .line.mine .edit');
   await page.$eval('#block .editText', (e) => { e.value = ''; });
   await page.type('#block .editText', 'Extubated, on 2L NC.');
@@ -216,6 +225,9 @@ print('ok')`;
   await page.tap('#insertNext');
   check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 32', 'Insert & next opens bed 32');
   // Edit phrases.
+  // The bed screen holds the page at the top for 800 ms after opening (iOS keyboard); a
+  // real touch ends that early, a synthetic tap doesn't.
+  await new Promise((r) => setTimeout(r, 900));
   await page.tap('#phraseEdit');
   await page.$eval('#phraseList', (e) => { e.value = 'Afebrile.\nPlan unchanged.'; });
   await page.tap('#phraseSave');
