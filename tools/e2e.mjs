@@ -446,6 +446,18 @@ print('ok')`;
   await od.type('#text', 'Saved straight to OneDrive.');
   await od.$eval('#insert', (e) => e.click());
   await od.waitForSelector('#home:not([hidden])');
+  // A second entry this shift goes onto the end of the same line.
+  await odTap('#grid .bed[data-bed="31"]');
+  await od.waitForSelector('#bed:not([hidden])');
+  await od.type('#text', 'Afebrile');
+  check((await od.$eval('#newLine', (e) => e.textContent)).endsWith('Saved straight to OneDrive. Afebrile'), 'preview shows the addition on this shift\'s line');
+  await od.$eval('#insert', (e) => e.click());
+  await od.waitForSelector('#home:not([hidden])');
+  await odTap('#grid .bed[data-bed="31"]');
+  const b31 = await od.$$eval('#block .line .text', (els) => els.map((e) => e.textContent));
+  check(b31.filter((t) => /^\d{1,2}\/\d{1,2}[DN] /.test(t)).length === 1 && b31.at(-1).endsWith('Saved straight to OneDrive. Afebrile'), 'second entry appended to the same line');
+  await od.$eval('#back', (e) => e.click());
+  await od.waitForSelector('#home:not([hidden])');
   await new Promise((r) => setTimeout(r, 300));
   await odTap('#export');
   await od.waitForSelector('#review:not([hidden])');
@@ -457,7 +469,7 @@ print('ok')`;
   await writeFile(savedPath, Buffer.from(saved, 'base64'));
   check(execFileSync('python3', ['-c', `import sys, docx
 t = [p.text for p in docx.Document(sys.argv[1]).paragraphs]
-assert any(x.endswith(' Saved straight to OneDrive.') for x in t)
+assert any(x.endswith(' Saved straight to OneDrive. Afebrile') for x in t)
 print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced with the new entry (python-docx)');
 
   // Someone else saves the file in OneDrive: Save stops, loads theirs and keeps ours on top.

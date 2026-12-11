@@ -1437,6 +1437,23 @@ function addEntry(bed, line) {
   delete S.drafts[bed];
 }
 
+// The bed's line from the current shift (same tag), if it already has one: new text is added
+// to the end of it instead of starting another line. The last one, if there are several.
+function shiftLine(bed, tag = currentTag()) {
+  return blockLines(S.scan, bed).filter((l) => l.text.startsWith(`${tag} `)).at(-1) || null;
+}
+const joinEntry = (prev, text) => `${prev.trimEnd()}${/[.!?:;,]$/.test(prev.trimEnd()) ? '' : '.'} ${text}`;
+
+// Adds `text` for the bed: appended to this shift's line, or a new tagged line.
+function addText(bed, text) {
+  const tag = currentTag();
+  const l = shiftLine(bed, tag);
+  if (!l) { addEntry(bed, `${tag} ${text}`); return 'added'; }
+  doOp({ kind: 'edit', bed, index: l.index, prev: l.text, line: joinEntry(l.text, text), bedLine: bedLineOf(bed) });
+  delete S.drafts[bed];
+  return 'appended';
+}
+
 function undoLast() {
   const op = S.ops.pop();
   const rec = S.undos.pop();
@@ -1943,10 +1960,16 @@ function renderPreview() {
   $('ovD').setAttribute('aria-pressed', s.letter === 'D');
   $('ovN').setAttribute('aria-pressed', s.letter === 'N');
 
-  const anchor = anchorFor(S.scan, currentBed);
-  $('prevLine').textContent = anchor.text;
   const text = $('text').value.trim();
-  $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
+  const own = shiftLine(currentBed, tag);
+  if (own) {
+    // Goes onto the end of this shift's line: show that line with the addition.
+    $('prevLine').textContent = 'Adds to this shift\'s line:';
+    $('newLine').textContent = text ? joinEntry(own.text, text) : `${own.text} …`;
+  } else {
+    $('prevLine').textContent = anchorFor(S.scan, currentBed).text;
+    $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
+  }
   $('insert').disabled = !text;
   $('insertNext').disabled = !text;
 }
@@ -2452,8 +2475,7 @@ $('text').oninput = () => {
 function insertCurrent() {
   const text = $('text').value.trim();
   if (!text) return false;
-  addEntry(currentBed, `${currentTag()} ${text}`);
-  return true;
+  return addText(currentBed, text);
 }
 $('insert').onclick = () => {
   if (!insertCurrent()) return;
