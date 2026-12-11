@@ -3,7 +3,7 @@
 Status: planning only, not built.
 
 ## Purpose
-An iPhone app-like tool (PWA) that inserts hospital course text into the correct patient block of an existing handoff Word document (.docx). No LLM, no scrubbing, no network calls. Everything runs on the phone.
+An iPhone app-like tool (PWA) that inserts hospital course text into the correct patient block of an existing handoff Word document (.docx). No LLM, no scrubbing. Everything runs on the phone; the only network calls are to Microsoft sign-in and Graph when the user opens and saves the handoff in OneDrive.
 
 ## Platform
 - Progressive web app: a single HTML file added to the iPhone home screen from Safari.
@@ -86,7 +86,7 @@ Tag = `M/D` + shift letter, no space between date and letter, single space befor
 - Undo for the last change (insert, edit or delete) before export.
 
 ## Privacy and safety
-- No network calls after the page loads; no analytics.
+- No network calls after the page loads except Microsoft sign-in and Graph for OneDrive open and save (CSP limits connect-src to Microsoft hosts); no analytics.
 - Drafts and session state live in memory by default. Optional local-storage draft saving, with a clear-all button.
 - iOS may clear web storage if the app goes unused, so treat it as a scratchpad and export promptly.
 - Edited file contains PHI. Handle the exported copy per institutional policy.
