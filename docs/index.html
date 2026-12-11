@@ -988,7 +988,7 @@ function payloadProblem(t) {
 return { DOCX_MIME, BED_MIN, BED_MAX, NO_BED, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload };
 })();
 const OD = (() => {
-const { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace } = (() => {
+const { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace } = (() => {
 // OneDrive through Microsoft Graph: sign-in (OAuth 2 authorization code + PKCE, redirect flow,
 // no library), browse folders, download a .docx, and replace it in place.
 // The app ID comes from the user's own Microsoft app registration, entered once in the app.
@@ -1144,9 +1144,31 @@ async function fileInfo(f) {
   const j = await r.json();
   return {
     driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag,
-    modified: j.lastModifiedDateTime,
+    modified: j.lastModifiedDateTime, parentId: j.parentReference && j.parentReference.id,
     by: j.lastModifiedBy && j.lastModifiedBy.user && j.lastModifiedBy.user.displayName,
   };
+}
+
+// Someone has the file open in a way that blocks replacing it (Word without co-authoring,
+// or a checkout). SharePoint answers 423 Locked; some setups answer 409 resourceLocked.
+async function isLocked(r) {
+  if (r.status === 423) return true;
+  if (r.status !== 409) return false;
+  const j = await r.clone().json().catch(() => ({}));
+  return /lock/i.test(JSON.stringify(j.error || {}));
+}
+
+// Save `blob` as `name` in a folder, replacing an earlier file of that name (an earlier copy
+// from this shift). Used when the original is locked.
+async function saveCopy(f, parentId, name, blob) {
+  const r = await graph(`/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=replace`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    body: blob,
+  });
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  return { driveId: f.driveId, id: j.id, name: j.name };
 }
 
 // The newest content plus the tag that identifies it.
@@ -1174,15 +1196,15 @@ async function replace(f, blob) {
     body: blob,
   });
   if (r.status === 412) return { conflict: await fileInfo(f) };
-  if (r.status === 423) throw new Error(`OneDrive says ${f.name} is locked, probably open for editing in Word. Close it there and tap Save again.`);
+  if (await isLocked(r)) return { locked: true, parentId: now.parentId };
   if (!r.ok) throw new Error(await graphError(r));
   const j = await r.json();
   return { info: { driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag, modified: j.lastModifiedDateTime } };
 }
 
-return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace };
+return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace };
 })();
-return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace };
+return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace, saveCopy };
 })();
 (() => {
 
@@ -2269,6 +2291,19 @@ async function saveOd() {
     } else {
       toast('Not saved.');
     }
+    return;
+  }
+  if (res.locked) {
+    // Someone has the original open. Keep the work safe in a copy beside it.
+    const s = shiftFor(new Date());
+    const copyName = `${S.name.replace(/\.docx$/i, '')} (Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter}).docx`;
+    const c = await OD.saveCopy(S.od, res.parentId, copyName, blob);
+    S.notice = { text: `${S.name} is open somewhere else, so OneDrive would not let it be replaced. Your version is saved beside it as "${c.name}".`, items: [
+      'Tap Save to OneDrive again later: once nobody has it open, it replaces the original.',
+      `Or open "${c.name}" in Word, Select All and Copy, then open ${S.name} and Paste over everything.`,
+    ] };
+    save();
+    renderHome();
     return;
   }
   S.od = res.info;

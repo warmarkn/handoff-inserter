@@ -153,9 +153,31 @@ export async function fileInfo(f) {
   const j = await r.json();
   return {
     driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag,
-    modified: j.lastModifiedDateTime,
+    modified: j.lastModifiedDateTime, parentId: j.parentReference && j.parentReference.id,
     by: j.lastModifiedBy && j.lastModifiedBy.user && j.lastModifiedBy.user.displayName,
   };
+}
+
+// Someone has the file open in a way that blocks replacing it (Word without co-authoring,
+// or a checkout). SharePoint answers 423 Locked; some setups answer 409 resourceLocked.
+async function isLocked(r) {
+  if (r.status === 423) return true;
+  if (r.status !== 409) return false;
+  const j = await r.clone().json().catch(() => ({}));
+  return /lock/i.test(JSON.stringify(j.error || {}));
+}
+
+// Save `blob` as `name` in a folder, replacing an earlier file of that name (an earlier copy
+// from this shift). Used when the original is locked.
+export async function saveCopy(f, parentId, name, blob) {
+  const r = await graph(`/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=replace`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    body: blob,
+  });
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  return { driveId: f.driveId, id: j.id, name: j.name };
 }
 
 // The newest content plus the tag that identifies it.
@@ -183,7 +205,7 @@ export async function replace(f, blob) {
     body: blob,
   });
   if (r.status === 412) return { conflict: await fileInfo(f) };
-  if (r.status === 423) throw new Error(`OneDrive says ${f.name} is locked, probably open for editing in Word. Close it there and tap Save again.`);
+  if (await isLocked(r)) return { locked: true, parentId: now.parentId };
   if (!r.ok) throw new Error(await graphError(r));
   const j = await r.json();
   return { info: { driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag, modified: j.lastModifiedDateTime } };

@@ -33,7 +33,7 @@ const js = [
   '"use strict";',
   inlineModule(tag),
   inlineModule(core),
-  `const OD = (() => {\n${inlineModule(od)}\nreturn { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace };\n})();`,
+  `const OD = (() => {\n${inlineModule(od)}\nreturn { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace, saveCopy };\n})();`,
   `(() => {\n${app.replace(IMPORT_RE, '')}\n})();`,
 ].join('\n');
 

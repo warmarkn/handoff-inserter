@@ -406,14 +406,19 @@ print('ok')`;
     const fileBytes = () => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const srv = window.__od = { cTag: 'c1', eTag: 'e1', puts: [], content: fileBytes() };
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
-    const meta = () => ({ id: 'I1', name: 'sign out.docx', cTag: srv.cTag, eTag: srv.eTag, lastModifiedDateTime: '2026-12-10T22:00:00Z', lastModifiedBy: { user: { displayName: 'Dr Other' } } });
+    const meta = () => ({ id: 'I1', name: 'sign out.docx', cTag: srv.cTag, eTag: srv.eTag, lastModifiedDateTime: '2026-12-10T22:00:00Z', lastModifiedBy: { user: { displayName: 'Dr Other' } }, parentReference: { id: 'P1', driveId: 'D1' } });
     window.fetch = async (url, opts = {}) => {
       const u = String(url);
       if (u === 'https://dl.test/I1') return new Response(srv.content);
       if (u.includes('/me/drive/root/children')) return json({ value: [{ id: 'F1', name: 'Handoff Updates', folder: {}, parentReference: { driveId: 'D1' } }, { id: 'X', name: 'notes.txt', file: {}, parentReference: { driveId: 'D1' } }] });
       if (u.includes('/me/drive/sharedWithMe')) return json({ value: [] });
       if (u.includes('/drives/D1/items/F1/children')) return json({ value: [{ id: 'I1', name: 'sign out.docx', file: {}, parentReference: { driveId: 'D1' } }] });
+      if (u.includes('/drives/D1/items/P1:/') && opts.method === 'PUT') {
+        srv.copies = (srv.copies || []).concat(decodeURIComponent(u.split('/items/P1:/')[1].split(':')[0]));
+        return json({ id: 'C1', name: srv.copies.at(-1) }, 201);
+      }
       if (u.includes('/drives/D1/items/I1/content') && opts.method === 'PUT') {
+        if (srv.locked) return json({ error: { code: 'resourceLocked', message: 'locked' } }, 423);
         if (opts.headers['if-match'] !== srv.eTag) return json({}, 412);
         srv.content = new Uint8Array(await opts.body.arrayBuffer());
         srv.puts.push(srv.content.length);
@@ -473,6 +478,23 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   await odTap('#reviewSave');
   await od.waitForFunction(() => window.__od.puts.length === 2);
   check(true, 'after refresh, Save replaces the newer version');
+
+  // Someone has the file open: the original can't be replaced, so a copy is saved beside it.
+  await od.evaluate(() => { window.__od.locked = true; });
+  await odTap('#grid .bed[data-bed="36"]');
+  await od.waitForSelector('#bed:not([hidden])');
+  await od.type('#text', 'Third entry.');
+  await od.$eval('#insert', (e) => e.click());
+  await od.waitForSelector('#home:not([hidden])');
+  await new Promise((r) => setTimeout(r, 300));
+  await odTap('#export');
+  await od.waitForSelector('#review:not([hidden])');
+  await odTap('#reviewSave');
+  await od.waitForSelector('#notice:not([hidden])');
+  const copies = await od.evaluate(() => window.__od.copies);
+  check(copies.length === 1 && /^sign out \(Handoff \d{1,2}-\d{1,2}[DN]\)\.docx$/.test(copies[0]), `locked: copy saved beside it as "${copies[0]}"`);
+  check(await od.evaluate(() => window.__od.puts.length) === 2, 'locked: original untouched');
+  check((await od.$eval('#noticeText', (e) => e.textContent)).includes('open somewhere else'), 'locked: notice explains');
   await od.close();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);

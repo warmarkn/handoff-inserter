@@ -1088,6 +1088,19 @@ async function saveOd() {
     }
     return;
   }
+  if (res.locked) {
+    // Someone has the original open. Keep the work safe in a copy beside it.
+    const s = shiftFor(new Date());
+    const copyName = `${S.name.replace(/\.docx$/i, '')} (Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter}).docx`;
+    const c = await OD.saveCopy(S.od, res.parentId, copyName, blob);
+    S.notice = { text: `${S.name} is open somewhere else, so OneDrive would not let it be replaced. Your version is saved beside it as "${c.name}".`, items: [
+      'Tap Save to OneDrive again later: once nobody has it open, it replaces the original.',
+      `Or open "${c.name}" in Word, Select All and Copy, then open ${S.name} and Paste over everything.`,
+    ] };
+    save();
+    renderHome();
+    return;
+  }
   S.od = res.info;
   S.exported = true;
   save();
