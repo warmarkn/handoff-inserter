@@ -8,6 +8,8 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 
 export const BED_MIN = 31;
 export const BED_MAX = 72;
+// Numbers in the range that are not real beds on the unit, so never reported missing.
+export const NO_BED = new Set([33, 35, 49, 51, 65, 67, 69]);
 const BED_RE = /^\s*(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;
@@ -115,7 +117,7 @@ export function detectBeds(doc, extra = new Set()) {
   });
   const found = new Set(beds.map((b) => b.bed));
   const missing = [];
-  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n)) missing.push(n);
+  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n) && !NO_BED.has(n)) missing.push(n);
   return { paras, texts, beds, missing };
 }
 
@@ -171,20 +173,109 @@ export function insertEntry(doc, scan, bed, line) {
 
 // A new bed paragraph (`line` starts with the bed number) at its place in ascending order,
 // formatted like the neighbouring bed line. Returns the inserted node (for undo).
+// The new patient is divided from the one below the same way the document divides the others:
+//  - one table row per patient: the new patient gets its own row (a copy of the next
+//    patient's row, emptied), so the row border divides them;
+//  - otherwise the paragraphs that end the previous patient's block (blank lines, ruled lines)
+//    are copied under the new bed line, or, if the document has none, a ruled empty line.
+// Extra nodes added for a bed are remembered so undo removes them too (removeBed).
+const bedExtras = new WeakMap();
+
+const ancestorW = (n, local) => { for (let a = n.parentNode; a; a = a.parentNode) if (isW(a, local)) return a; return null; };
+const firstParaOf = (el) => el.getElementsByTagNameNS(W, 'p')[0];
+
 export function insertBed(doc, scan, bed, line) {
   if (!scan.beds.length) throw new Error('No bed lines to place the new bed next to.');
   if (scan.beds.some((b) => b.bed === bed)) throw new Error(`Bed ${bed} is already in the document.`);
   const next = scan.beds.find((b) => b.bed > bed);
   if (next) {
     const p = buildPara(doc, next.para, line);
+    const tc = ancestorW(next.para, 'tc');
+    const tr = tc && ancestorW(tc, 'tr');
+    if (tr && firstParaOf(tc) === next.para) {
+      const row = emptyRowLike(doc, tr, tc, p);
+      tr.parentNode.insertBefore(row, tr);
+      bedExtras.set(p, [row]);
+      return p;
+    }
     next.para.parentNode.insertBefore(p, next.para);
+    const sep = separatorAbove(scan, next).map((s) => stripTracked(s.cloneNode(true)));
+    if (!sep.length) sep.push(ruleLine(doc, next.para));
+    for (const s of sep) next.para.parentNode.insertBefore(s, next.para);
+    bedExtras.set(p, sep);
     return p;
   }
   const last = scan.beds[scan.beds.length - 1];
   const p = buildPara(doc, last.para, line);
   const after = anchorFor(scan, last.bed).para;
-  after.parentNode.insertBefore(p, after.nextSibling);
+  const sep = separatorAbove(scan, last).map((s) => stripTracked(s.cloneNode(true)));
+  if (!sep.length) sep.push(ruleLine(doc, last.para));
+  // Divider between the last patient and the new one, then the new bed line.
+  let at = after;
+  for (const s of [...sep, p]) { at.parentNode.insertBefore(s, at.nextSibling); at = s; }
+  bedExtras.set(p, sep);
   return p;
+}
+
+// Undo of insertBed: the bed line and whatever was added with it.
+export function removeBed(node) {
+  const extras = bedExtras.get(node) || [];
+  if (node.parentNode) node.parentNode.removeChild(node);
+  for (const e of extras) if (e.parentNode) e.parentNode.removeChild(e);
+}
+
+// Paragraphs between the end of the text of the block before `b` and b's bed line, when they
+// are siblings of it: the blank or ruled lines the document puts between patients.
+function separatorAbove(scan, b) {
+  const k = scan.beds.indexOf(b);
+  if (k <= 0) return [];
+  const prev = scan.beds[k - 1];
+  const out = [];
+  for (let i = b.index - 1; i > prev.index; i--) {
+    const para = scan.paras[i];
+    if (scan.texts[i].trim() || para.parentNode !== b.para.parentNode) break;
+    out.unshift(para);
+  }
+  return out;
+}
+
+// An empty paragraph with a single bottom border, formatted like `src`.
+function ruleLine(doc, src) {
+  const p = doc.createElementNS(W, 'w:p');
+  const old = childW(src, 'pPr');
+  const pPr = old ? stripTracked(old.cloneNode(true)) : doc.createElementNS(W, 'w:pPr');
+  for (const n of Array.from(pPr.childNodes)) if (isW(n, 'pBdr') || isW(n, 'numPr')) pPr.removeChild(n);
+  const bdr = doc.createElementNS(W, 'w:pBdr');
+  const bottom = doc.createElementNS(W, 'w:bottom');
+  for (const [k, v] of [['val', 'single'], ['sz', '6'], ['space', '1'], ['color', 'auto']]) bottom.setAttributeNS(W, `w:${k}`, v);
+  bdr.appendChild(bottom);
+  // Word rejects pPr children out of schema order: pBdr goes before the first of these.
+  const later = new Set(['shd', 'tabs', 'suppressAutoHyphens', 'kinsoku', 'wordWrap', 'overflowPunct', 'topLinePunct',
+    'autoSpaceDE', 'autoSpaceDN', 'bidi', 'adjustRightInd', 'snapToGrid', 'spacing', 'ind', 'contextualSpacing',
+    'mirrorIndents', 'suppressOverlap', 'jc', 'textDirection', 'textAlignment', 'textboxTightWrap', 'outlineLvl',
+    'divId', 'cnfStyle', 'rPr', 'sectPr', 'pPrChange']);
+  const before = Array.from(pPr.childNodes).find((n) => n.nodeType === 1 && n.namespaceURI === W && later.has(n.localName));
+  pPr.insertBefore(bdr, before || null);
+  p.appendChild(pPr);
+  return p;
+}
+
+// A copy of row `tr` with every cell emptied to one blank paragraph (keeping cell and paragraph
+// formatting), and `para` in place of the cell that matches `tc`.
+function emptyRowLike(doc, tr, tc, para) {
+  const row = stripTracked(tr.cloneNode(true));
+  const cells = Array.from(tr.childNodes).filter((n) => isW(n, 'tc'));
+  const copies = Array.from(row.childNodes).filter((n) => isW(n, 'tc'));
+  copies.forEach((cell, i) => {
+    const firstP = firstParaOf(cell);
+    for (const n of Array.from(cell.childNodes)) if (!isW(n, 'tcPr')) cell.removeChild(n);
+    if (cells[i] === tc) { cell.appendChild(para); return; }
+    const blank = doc.createElementNS(W, 'w:p');
+    const pPr = firstP && childW(firstP, 'pPr');
+    if (pPr) blank.appendChild(pPr.cloneNode(true));
+    cell.appendChild(blank);
+  });
+  return row;
 }
 
 export function removeEntry(node) {

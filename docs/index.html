@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.livefilestore.com; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -247,6 +247,13 @@ button.chip { border: none; min-height: 36px; }
 .bed .checkmark { position: absolute; bottom: 3px; right: 6px; font-size: 10px; font-weight: 700; }
 .bed .checkmark.all { color: var(--done-text); }
 .bed .checkmark ~ .seenmark { right: auto; left: 6px; }
+
+.od-list { list-style: none; padding: 0; margin: 0; }
+.od-list li { margin-bottom: 8px; }
+button.od-item { width: 100%; text-align: left; min-height: 48px; }
+#odClientId { width: 100%; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); box-sizing: border-box; }
+.view-seg { display: flex; margin-bottom: 12px; }
+.view-seg button { flex: 1; min-width: 0; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -256,11 +263,18 @@ button.chip { border: none; min-height: 36px; }
 
   <div id="start">
     <button id="resume" class="big primary" hidden></button>
+    <button id="odOpen" class="big primary">Open from OneDrive</button>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin:-4px 0 12px">
+      <button id="odBrowse" class="link" hidden>Choose another OneDrive file</button>
+      <button id="odSettings" class="link">OneDrive setup</button>
+    </div>
+    <p class="note" id="odStatus" hidden></p>
     <button id="open" class="big">Open handoff .docx</button>
     <button id="paste" class="big">Paste from Word</button>
     <div class="card note">
-      Pick the handoff from Files, or in Word share it to the "Send to Handoff" shortcut and tap Paste from Word.
-      Export keeps the file's name, so saving it with the "Save Handoff" shortcut replaces the file. Nothing leaves this phone.
+      Open from OneDrive signs in to your Microsoft account; Save then replaces the file there in one tap.
+      The other two buttons work offline: pick the handoff from Files, or share it from Word to the "Send to Handoff" shortcut and tap Paste from Word.
+      Then Export, open it in Word and Save a Copy over the original, choosing Replace.
     </div>
   </div>
 
@@ -271,7 +285,11 @@ button.chip { border: none; min-height: 36px; }
       <ul id="noticeItems"></ul>
       <button id="noticeDismiss">Dismiss</button>
     </div>
+    <div class="seg view-seg" role="group" aria-label="Which beds">
+      <button id="view-side1"></button><button id="view-side2"></button><button id="view-consults"></button><button id="view-nights"></button>
+    </div>
     <div class="summary" id="summary"></div>
+    <p class="note" id="viewEmpty" hidden></p>
     <div class="grid" id="grid"></div>
     <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
     <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, or to discharge the patient. Tap an open bed to admit.</p>
@@ -283,10 +301,13 @@ button.chip { border: none; min-height: 36px; }
       If anyone else edits the handoff, tap <b>Refresh from Word</b> before you export: share the newest copy to "Send to Handoff", then tap it, and your changes are put back on top of it.
       Session is saved on this device until you tap Clear all. iOS may clear it if the app sits unused, so export promptly.
       <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap">
+        <button id="odRefresh" hidden>Refresh from OneDrive</button>
         <button id="refresh">Refresh from Word</button>
+        <button id="odOpenOther">Open from OneDrive</button>
         <button id="openOther">Open another</button>
         <button id="pasteOther">Paste from Word</button>
         <button id="clearAll">Clear all</button>
+        <button id="odSettings2" class="link">OneDrive setup</button>
       </div>
     </div>
   </div>
@@ -380,8 +401,30 @@ button.chip { border: none; min-height: 36px; }
   <p class="note" id="reviewDoc"></p>
   <p class="note" id="reviewEmpty" hidden>No changes yet.</p>
   <div id="reviewList"></div>
+  <button id="reviewSave" class="big primary" hidden>Save to OneDrive</button>
   <button id="reviewExport" class="big primary">Export</button>
-  <p class="note">Then choose "Save Handoff" in the share sheet to replace the file.</p>
+  <p class="note" id="reviewWordHint">Then choose Word in the share sheet. In Word tap ⋯ → Save a Copy, pick the handoff's OneDrive folder, keep the name and choose Replace.</p>
+</section>
+
+<section id="odScreen" class="screen" hidden>
+  <header>
+    <button class="link" id="odBack">‹ Back</button>
+    <h1 id="odTitle">OneDrive</h1>
+  </header>
+  <div id="odBrowser">
+    <p class="note">Tap a folder to open it, then tap the handoff.</p>
+    <ul class="od-list" id="odList"></ul>
+  </div>
+  <div id="odSetupPanel" hidden>
+    <div class="card note">
+      Handoff signs in with a Microsoft app registration of your own. Make one once (steps in the README) with this redirect URI, type <b>Single-page application</b>:
+      <p><code id="odRedirect" style="user-select:all; word-break:break-all"></code></p>
+      Then paste its <b>Application (client) ID</b> here.
+    </div>
+    <input id="odClientId" placeholder="Application (client) ID" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
+    <button id="odSetupSave" class="big primary" style="margin-top:10px">Save and continue</button>
+    <button id="odSignOut" class="big" hidden>Sign out of Microsoft</button>
+  </div>
 </section>
 
 <div class="sheet" id="addBed" hidden>
@@ -500,7 +543,7 @@ function recentLines(lines, tags) {
 
 return { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, lineTag, recentLines };
 })();
-const { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload } = (() => {
+const { DOCX_MIME, BED_MIN, BED_MAX, NO_BED, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload } = (() => {
 // Docx bed detection and append-only insertion. No DOM globals: the caller
 // passes { DOMParser, XMLSerializer } so this runs in the browser and in Node tests.
 
@@ -511,6 +554,8 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 
 const BED_MIN = 31;
 const BED_MAX = 72;
+// Numbers in the range that are not real beds on the unit, so never reported missing.
+const NO_BED = new Set([33, 35, 49, 51, 65, 67, 69]);
 const BED_RE = /^\s*(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;
@@ -618,7 +663,7 @@ function detectBeds(doc, extra = new Set()) {
   });
   const found = new Set(beds.map((b) => b.bed));
   const missing = [];
-  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n)) missing.push(n);
+  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n) && !NO_BED.has(n)) missing.push(n);
   return { paras, texts, beds, missing };
 }
 
@@ -674,20 +719,109 @@ function insertEntry(doc, scan, bed, line) {
 
 // A new bed paragraph (`line` starts with the bed number) at its place in ascending order,
 // formatted like the neighbouring bed line. Returns the inserted node (for undo).
+// The new patient is divided from the one below the same way the document divides the others:
+//  - one table row per patient: the new patient gets its own row (a copy of the next
+//    patient's row, emptied), so the row border divides them;
+//  - otherwise the paragraphs that end the previous patient's block (blank lines, ruled lines)
+//    are copied under the new bed line, or, if the document has none, a ruled empty line.
+// Extra nodes added for a bed are remembered so undo removes them too (removeBed).
+const bedExtras = new WeakMap();
+
+const ancestorW = (n, local) => { for (let a = n.parentNode; a; a = a.parentNode) if (isW(a, local)) return a; return null; };
+const firstParaOf = (el) => el.getElementsByTagNameNS(W, 'p')[0];
+
 function insertBed(doc, scan, bed, line) {
   if (!scan.beds.length) throw new Error('No bed lines to place the new bed next to.');
   if (scan.beds.some((b) => b.bed === bed)) throw new Error(`Bed ${bed} is already in the document.`);
   const next = scan.beds.find((b) => b.bed > bed);
   if (next) {
     const p = buildPara(doc, next.para, line);
+    const tc = ancestorW(next.para, 'tc');
+    const tr = tc && ancestorW(tc, 'tr');
+    if (tr && firstParaOf(tc) === next.para) {
+      const row = emptyRowLike(doc, tr, tc, p);
+      tr.parentNode.insertBefore(row, tr);
+      bedExtras.set(p, [row]);
+      return p;
+    }
     next.para.parentNode.insertBefore(p, next.para);
+    const sep = separatorAbove(scan, next).map((s) => stripTracked(s.cloneNode(true)));
+    if (!sep.length) sep.push(ruleLine(doc, next.para));
+    for (const s of sep) next.para.parentNode.insertBefore(s, next.para);
+    bedExtras.set(p, sep);
     return p;
   }
   const last = scan.beds[scan.beds.length - 1];
   const p = buildPara(doc, last.para, line);
   const after = anchorFor(scan, last.bed).para;
-  after.parentNode.insertBefore(p, after.nextSibling);
+  const sep = separatorAbove(scan, last).map((s) => stripTracked(s.cloneNode(true)));
+  if (!sep.length) sep.push(ruleLine(doc, last.para));
+  // Divider between the last patient and the new one, then the new bed line.
+  let at = after;
+  for (const s of [...sep, p]) { at.parentNode.insertBefore(s, at.nextSibling); at = s; }
+  bedExtras.set(p, sep);
   return p;
+}
+
+// Undo of insertBed: the bed line and whatever was added with it.
+function removeBed(node) {
+  const extras = bedExtras.get(node) || [];
+  if (node.parentNode) node.parentNode.removeChild(node);
+  for (const e of extras) if (e.parentNode) e.parentNode.removeChild(e);
+}
+
+// Paragraphs between the end of the text of the block before `b` and b's bed line, when they
+// are siblings of it: the blank or ruled lines the document puts between patients.
+function separatorAbove(scan, b) {
+  const k = scan.beds.indexOf(b);
+  if (k <= 0) return [];
+  const prev = scan.beds[k - 1];
+  const out = [];
+  for (let i = b.index - 1; i > prev.index; i--) {
+    const para = scan.paras[i];
+    if (scan.texts[i].trim() || para.parentNode !== b.para.parentNode) break;
+    out.unshift(para);
+  }
+  return out;
+}
+
+// An empty paragraph with a single bottom border, formatted like `src`.
+function ruleLine(doc, src) {
+  const p = doc.createElementNS(W, 'w:p');
+  const old = childW(src, 'pPr');
+  const pPr = old ? stripTracked(old.cloneNode(true)) : doc.createElementNS(W, 'w:pPr');
+  for (const n of Array.from(pPr.childNodes)) if (isW(n, 'pBdr') || isW(n, 'numPr')) pPr.removeChild(n);
+  const bdr = doc.createElementNS(W, 'w:pBdr');
+  const bottom = doc.createElementNS(W, 'w:bottom');
+  for (const [k, v] of [['val', 'single'], ['sz', '6'], ['space', '1'], ['color', 'auto']]) bottom.setAttributeNS(W, `w:${k}`, v);
+  bdr.appendChild(bottom);
+  // Word rejects pPr children out of schema order: pBdr goes before the first of these.
+  const later = new Set(['shd', 'tabs', 'suppressAutoHyphens', 'kinsoku', 'wordWrap', 'overflowPunct', 'topLinePunct',
+    'autoSpaceDE', 'autoSpaceDN', 'bidi', 'adjustRightInd', 'snapToGrid', 'spacing', 'ind', 'contextualSpacing',
+    'mirrorIndents', 'suppressOverlap', 'jc', 'textDirection', 'textAlignment', 'textboxTightWrap', 'outlineLvl',
+    'divId', 'cnfStyle', 'rPr', 'sectPr', 'pPrChange']);
+  const before = Array.from(pPr.childNodes).find((n) => n.nodeType === 1 && n.namespaceURI === W && later.has(n.localName));
+  pPr.insertBefore(bdr, before || null);
+  p.appendChild(pPr);
+  return p;
+}
+
+// A copy of row `tr` with every cell emptied to one blank paragraph (keeping cell and paragraph
+// formatting), and `para` in place of the cell that matches `tc`.
+function emptyRowLike(doc, tr, tc, para) {
+  const row = stripTracked(tr.cloneNode(true));
+  const cells = Array.from(tr.childNodes).filter((n) => isW(n, 'tc'));
+  const copies = Array.from(row.childNodes).filter((n) => isW(n, 'tc'));
+  copies.forEach((cell, i) => {
+    const firstP = firstParaOf(cell);
+    for (const n of Array.from(cell.childNodes)) if (!isW(n, 'tcPr')) cell.removeChild(n);
+    if (cells[i] === tc) { cell.appendChild(para); return; }
+    const blank = doc.createElementNS(W, 'w:p');
+    const pPr = firstP && childW(firstP, 'pPr');
+    if (pPr) blank.appendChild(pPr.cloneNode(true));
+    cell.appendChild(blank);
+  });
+  return row;
 }
 
 function removeEntry(node) {
@@ -940,9 +1074,229 @@ function payloadProblem(t) {
 
 
 
-return { DOCX_MIME, BED_MIN, BED_MAX, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload };
+return { DOCX_MIME, BED_MIN, BED_MAX, NO_BED, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload };
+})();
+const OD = (() => {
+const { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace } = (() => {
+// OneDrive through Microsoft Graph: sign-in (OAuth 2 authorization code + PKCE, redirect flow,
+// no library), browse folders, download a .docx, and replace it in place.
+// The app ID comes from the user's own Microsoft app registration, entered once in the app.
+// Nothing here runs until the user taps a OneDrive button.
+
+const AUTH = 'https://login.microsoftonline.com/common/oauth2/v2.0';
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const SCOPES = 'Files.ReadWrite offline_access openid profile';
+const K_CFG = 'handoff.od.cfg', K_TOK = 'handoff.od.tok', K_AUTH = 'handoff.od.auth', K_FILE = 'handoff.od.file';
+
+const ls = {
+  get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
+  del: (k) => localStorage.removeItem(k),
+};
+
+const redirectUri = (loc = location) => loc.origin + loc.pathname;
+const clientId = () => (ls.get(K_CFG) || {}).clientId || '';
+const setClientId = (id) => ls.set(K_CFG, { clientId: String(id).trim() });
+const lastFile = () => ls.get(K_FILE);
+const rememberFile = (f) => ls.set(K_FILE, f);
+const signedIn = () => !!ls.get(K_TOK);
+function signOut() { ls.del(K_TOK); ls.del(K_FILE); }
+
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function randomString(n = 32) { return b64url(crypto.getRandomValues(new Uint8Array(n))); }
+async function pkceChallenge(verifier) {
+  return b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+}
+
+function authorizeUrl({ client, redirect, state, challenge, hint }) {
+  const p = new URLSearchParams({
+    client_id: client, response_type: 'code', redirect_uri: redirect, response_mode: 'query',
+    scope: SCOPES, state, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account',
+  });
+  if (hint) p.set('login_hint', hint);
+  return `${AUTH}/authorize?${p}`;
+}
+
+// Leaves the app for Microsoft's sign-in page; it comes back to this page with ?code=.
+// `action` says what to continue with afterwards ('open' or 'save').
+async function signIn(action) {
+  const client = clientId();
+  if (!client) throw new Error('Enter the Microsoft app ID first.');
+  const verifier = randomString(48), state = randomString(16);
+  ls.set(K_AUTH, { verifier, state, action });
+  location.assign(authorizeUrl({ client, redirect: redirectUri(), state, challenge: await pkceChallenge(verifier) }));
+}
+
+async function tokenRequest(params) {
+  const r = await fetch(`${AUTH}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: clientId(), scope: SCOPES, ...params }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(j.error_description ? j.error_description.split('\r\n')[0] : `Microsoft sign-in failed (${r.status}).`);
+    e.code = j.error;
+    throw e;
+  }
+  ls.set(K_TOK, { access: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000, refresh: j.refresh_token || (ls.get(K_TOK) || {}).refresh });
+}
+
+// On load: finish a sign-in that just came back. Returns the action to continue, or null.
+async function completeSignIn(loc = location) {
+  const q = new URLSearchParams(loc.search);
+  if (!q.has('code') && !q.has('error')) return null;
+  history.replaceState(null, '', loc.pathname);
+  const pending = ls.get(K_AUTH);
+  ls.del(K_AUTH);
+  if (q.has('error')) throw new Error(`Microsoft sign-in: ${(q.get('error_description') || q.get('error')).split('\r\n')[0]}`);
+  if (!pending || q.get('state') !== pending.state) throw new Error('Sign-in reply did not match. Tap the OneDrive button again.');
+  await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirectUri(), code_verifier: pending.verifier });
+  return pending.action || 'open';
+}
+
+class NeedSignIn extends Error {}
+const isNeedSignIn = (e) => e instanceof NeedSignIn;
+
+async function accessToken() {
+  const t = ls.get(K_TOK);
+  if (!t) throw new NeedSignIn('Sign in to Microsoft.');
+  if (t.access && Date.now() < t.exp) return t.access;
+  if (!t.refresh) throw new NeedSignIn('Sign in to Microsoft again.');
+  try {
+    await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh });
+  } catch (e) {
+    // invalid_grant: the refresh token expired (24 hours for single-page apps) or was revoked.
+    if (e.code === 'invalid_grant' || e.code === 'interaction_required') { ls.del(K_TOK); throw new NeedSignIn('Microsoft sign-in expired.'); }
+    throw e;
+  }
+  return ls.get(K_TOK).access;
+}
+
+async function graph(path, opts = {}) {
+  const token = await accessToken();
+  const r = await fetch(path.startsWith('https:') ? path : GRAPH + path, {
+    ...opts, headers: { ...(opts.headers || {}), authorization: `Bearer ${token}` },
+  });
+  if (r.status === 401) { ls.del(K_TOK); throw new NeedSignIn('Microsoft sign-in expired.'); }
+  return r;
+}
+
+async function graphJson(path) {
+  const r = await graph(path);
+  if (!r.ok) throw new Error(await graphError(r));
+  return r.json();
+}
+
+async function graphError(r) {
+  const j = await r.json().catch(() => ({}));
+  const msg = j.error && j.error.message;
+  return `OneDrive: ${msg || `error ${r.status}`}`;
+}
+
+const itemPath = (f) => `/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`;
+
+// One folder's entries: folders and .docx files, folders first. `folder` null = the top level,
+// which also lists "Shared with me" items (shared folders live on someone else's drive).
+const SELECT = 'id,name,folder,file,cTag,eTag,lastModifiedDateTime,parentReference,remoteItem';
+async function listFolder(folder) {
+  const entries = [];
+  const add = (it) => {
+    const remote = it.remoteItem;
+    const target = remote || it;
+    const isFolder = !!(target.folder || it.folder);
+    if (!isFolder && !/\.docx$/i.test(it.name)) return;
+    entries.push({
+      name: it.name, folder: isFolder,
+      driveId: (remote && remote.parentReference && remote.parentReference.driveId) || (it.parentReference && it.parentReference.driveId),
+      id: target.id, shared: !!remote,
+    });
+  };
+  const path = folder ? `${itemPath(folder)}/children` : '/me/drive/root/children';
+  let next = `${path}?$top=200&$select=${SELECT}`;
+  while (next) {
+    const j = await graphJson(next);
+    j.value.forEach(add);
+    next = j['@odata.nextLink'] || null;
+  }
+  if (!folder) {
+    try { (await graphJson('/me/drive/sharedWithMe')).value.forEach(add); } catch { /* not offered for every account */ }
+  }
+  entries.sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name));
+  return entries;
+}
+
+async function fileInfo(f) {
+  const r = await graph(`${itemPath(f)}?$select=id,name,cTag,eTag,lastModifiedDateTime,lastModifiedBy,parentReference`);
+  if (r.status === 404) throw new Error(`OneDrive: ${f.name} was not found. It may have been moved, renamed or deleted.`);
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  return {
+    driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag,
+    modified: j.lastModifiedDateTime, parentId: j.parentReference && j.parentReference.id,
+    by: j.lastModifiedBy && j.lastModifiedBy.user && j.lastModifiedBy.user.displayName,
+  };
+}
+
+// Someone has the file open in a way that blocks replacing it (Word without co-authoring,
+// or a checkout). SharePoint answers 423 Locked; some setups answer 409 resourceLocked.
+async function isLocked(r) {
+  if (r.status === 423) return true;
+  if (r.status !== 409) return false;
+  const j = await r.clone().json().catch(() => ({}));
+  return /lock/i.test(JSON.stringify(j.error || {}));
+}
+
+// Save `blob` as `name` in a folder, replacing an earlier file of that name (an earlier copy
+// from this shift). Used when the original is locked.
+async function saveCopy(f, parentId, name, blob) {
+  const r = await graph(`/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=replace`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    body: blob,
+  });
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  return { driveId: f.driveId, id: j.id, name: j.name };
+}
+
+// The newest content plus the tag that identifies it.
+async function download(f) {
+  const r = await graph(`${itemPath(f)}?$select=id,name,cTag,eTag,lastModifiedDateTime,lastModifiedBy,@microsoft.graph.downloadUrl`);
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  // The download URL is pre-authenticated and allows cross-origin reads (/content's redirect may not).
+  const d = await fetch(j['@microsoft.graph.downloadUrl']);
+  if (!d.ok) throw new Error(`OneDrive download failed (${d.status}).`);
+  return {
+    bytes: await d.arrayBuffer(),
+    info: { driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag, modified: j.lastModifiedDateTime },
+  };
+}
+
+// Replace the file's content, only if it is still the version this session started from.
+// Returns the new info, or { conflict: info } if someone else changed it since.
+async function replace(f, blob) {
+  const now = await fileInfo(f);
+  if (now.cTag !== f.cTag) return { conflict: now };
+  const r = await graph(`${itemPath(f)}/content`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'if-match': now.eTag },
+    body: blob,
+  });
+  if (r.status === 412) return { conflict: await fileInfo(f) };
+  if (await isLocked(r)) return { locked: true, parentId: now.parentId };
+  if (!r.ok) throw new Error(await graphError(r));
+  const j = await r.json();
+  return { info: { driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag, modified: j.lastModifiedDateTime } };
+}
+
+return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace };
+})();
+return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace, saveCopy };
 })();
 (() => {
+
 
 
 /* global JSZip */
@@ -1025,7 +1379,7 @@ function flushSave() {
   saveTimer = null;
   if (!S) return;
   dbOp('readwrite', (s) => s.put({
-    name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, notice: S.notice, savedAt: Date.now(),
+    name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, notice: S.notice, od: S.od || null, savedAt: Date.now(),
   }, KEY));
 }
 // iOS can close a backgrounded app without warning: write a pending save at once.
@@ -1056,7 +1410,7 @@ async function startSession(name, bytes, ops = [], drafts = {}, exported = true,
 async function rebase(name, bytes) {
   const old = S;
   const { zip, doc } = await openDocx(JSZip, bytes, env);
-  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts: old.drafts, exported: true, scan: scanDoc(doc), rev: 0, blob: null };
+  const s = { name, bytes, zip, doc, ops: [], undos: [], mine: new Set(), drafts: old.drafts, exported: true, scan: scanDoc(doc), rev: 0, blob: null, od: old.od };
   if (!s.scan.beds.length) throw new Error('No bed lines (31–72) found in this document.');
   s.modified = await docModified(zip);
   // Exporting replaces the file with the name of the copy loaded here, so a different file
@@ -1132,7 +1486,7 @@ function applyOp(s, op) {
 
 function revertOp(s, op, rec) {
   if (op.kind === 'add' || op.kind === 'bed') {
-    removeEntry(rec.node);
+    (op.kind === 'bed' ? removeBed : removeEntry)(rec.node);
     s.mine.delete(rec.node);
   } else if (op.kind === 'discharge') {
     restoreBed(rec);
@@ -1170,6 +1524,23 @@ const bedLineOf = (bed) => paraText(S.scan.beds.find((b) => b.bed === bed).para)
 function addEntry(bed, line) {
   doOp({ kind: 'add', bed, line, bedLine: bedLineOf(bed) });
   delete S.drafts[bed];
+}
+
+// The bed's line from the current shift (same tag), if it already has one: new text is added
+// to the end of it instead of starting another line. The last one, if there are several.
+function shiftLine(bed, tag = currentTag()) {
+  return blockLines(S.scan, bed).filter((l) => l.text.startsWith(`${tag} `)).at(-1) || null;
+}
+const joinEntry = (prev, text) => `${prev.trimEnd()}${/[.!?:;,]$/.test(prev.trimEnd()) ? '' : '.'} ${text}`;
+
+// Adds `text` for the bed: appended to this shift's line, or a new tagged line.
+function addText(bed, text) {
+  const tag = currentTag();
+  const l = shiftLine(bed, tag);
+  if (!l) { addEntry(bed, `${tag} ${text}`); return 'added'; }
+  doOp({ kind: 'edit', bed, index: l.index, prev: l.text, line: joinEntry(l.text, text), bedLine: bedLineOf(bed) });
+  delete S.drafts[bed];
+  return 'appended';
 }
 
 function undoLast() {
@@ -1269,9 +1640,31 @@ function bedStatus(bed, tags = shiftTags()) {
   return isEmptyBed(bed) ? 'empty' : 'todo';
 }
 
+// Which beds the grid shows: one side of the unit, consults (beds outside 31-72), or all (nights).
+const LS_VIEW = 'handoff.view';
+const VIEWS = {
+  side1: { label: 'Side 1', has: (b) => b >= 31 && b <= 52 },
+  side2: { label: 'Side 2', has: (b) => b >= 53 && b <= 72 },
+  consults: { label: 'Consults', has: (b) => b < BED_MIN || b > BED_MAX },
+  nights: { label: 'Nights', has: () => true },
+};
+const view = () => (VIEWS[readLS(LS_VIEW, 'nights')] ? readLS(LS_VIEW, 'nights') : 'nights');
+const inView = (b) => VIEWS[view()].has(b);
+const viewBeds = () => S.scan.beds.map((b) => b.bed).filter(inView);
+function renderViewSeg() {
+  for (const [k, v] of Object.entries(VIEWS)) {
+    const btn = $(`view-${k}`);
+    btn.textContent = v.label;
+    btn.setAttribute('aria-pressed', String(k === view()));
+  }
+}
+for (const k of Object.keys(VIEWS)) {
+  $(`view-${k}`).onclick = () => { writeLS(LS_VIEW, k); renderHome(); };
+}
+
 // Next bed after `from` (wrapping) that still needs an entry, or null.
 function nextTodo(from) {
-  const beds = S.scan.beds.map((b) => b.bed);
+  const beds = viewBeds();
   const tags = shiftTags();
   const at = beds.indexOf(from);
   for (let k = 1; k < beds.length; k++) {
@@ -1282,7 +1675,7 @@ function nextTodo(from) {
 }
 
 function adjacentBed(from, step) {
-  const beds = S.scan.beds.map((b) => b.bed);
+  const beds = viewBeds();
   return beds[beds.indexOf(from) + step] ?? null;
 }
 
@@ -1308,6 +1701,7 @@ function show(screen) {
   $('home').hidden = screen !== 'home';
   $('bed').hidden = screen !== 'bed';
   $('review').hidden = screen !== 'review';
+  $('odScreen').hidden = screen !== 'od';
   $('homeBar').hidden = screen !== 'home' || !S;
   window.scrollTo(0, 0);
 }
@@ -1318,8 +1712,12 @@ function renderHome() {
   $('error').hidden = true;
   if (!S) { show('home'); return; }
 
-  $('filename').textContent = S.modified ? `${S.name} · last saved ${when(S.modified)}` : S.name;
-  const beds = S.scan.beds.map((b) => b.bed);
+  $('filename').textContent = (S.od ? '☁︎ OneDrive · ' : '') + (S.modified ? `${S.name} · last saved ${when(S.modified)}` : S.name);
+  $('odRefresh').hidden = !S.od;
+  renderViewSeg();
+  const beds = viewBeds();
+  $('viewEmpty').hidden = beds.length + openBeds().filter(inView).length > 0;
+  $('viewEmpty').textContent = `No ${VIEWS[view()].label === 'Consults' ? 'consult' : VIEWS[view()].label} beds in this document.`;
   const tags = shiftTags();
   const status = Object.fromEntries(beds.map((b) => [b, bedStatus(b, tags)]));
   const count = (k) => beds.filter((b) => status[b] === k).length;
@@ -1335,9 +1733,9 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
-  const open = openBeds();
+  const open = openBeds().filter(inView);
   if (open.length) $('summary').append(pill('open', `${open.length} open`));
-  const missing = S.scan.missing.filter((m) => !open.includes(m));
+  const missing = S.scan.missing.filter((m) => !open.includes(m) && inView(m));
   if (missing.length) $('summary').append(pill('miss', `${missing.length} missing`));
 
   const grid = $('grid');
@@ -1491,11 +1889,14 @@ async function renderStart() {
     const n = (saved.ops || saved.entries).length;
     const when = new Date(saved.savedAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     btn.textContent = `Resume ${saved.name} (${n} change${n === 1 ? '' : 's'}, ${when})`;
-    btn.onclick = () => run(async () => {
-      await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported, saved.notice || null);
-      renderHome();
-    });
+    btn.onclick = () => run(async () => { await resumeSaved(saved); renderHome(); });
   }
+  renderOdStart();
+}
+
+async function resumeSaved(saved) {
+  await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported, saved.notice || null);
+  S.od = saved.od || null;
 }
 
 // ---------- UI: bed ----------
@@ -1648,10 +2049,16 @@ function renderPreview() {
   $('ovD').setAttribute('aria-pressed', s.letter === 'D');
   $('ovN').setAttribute('aria-pressed', s.letter === 'N');
 
-  const anchor = anchorFor(S.scan, currentBed);
-  $('prevLine').textContent = anchor.text;
   const text = $('text').value.trim();
-  $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
+  const own = shiftLine(currentBed, tag);
+  if (own) {
+    // Goes onto the end of this shift's line: show that line with the addition.
+    $('prevLine').textContent = 'Adds to this shift\'s line:';
+    $('newLine').textContent = text ? joinEntry(own.text, text) : `${own.text} …`;
+  } else {
+    $('prevLine').textContent = anchorFor(S.scan, currentBed).text;
+    $('newLine').textContent = text ? `${tag} ${text}` : `${tag} …`;
+  }
   $('insert').disabled = !text;
   $('insertNext').disabled = !text;
 }
@@ -1832,12 +2239,18 @@ function openReview() {
     list.append(card);
   }
   const tags = shiftTags();
-  const todo = S.scan.beds.map((b) => b.bed).filter((b) => bedStatus(b, tags) === 'todo');
+  const todo = viewBeds().filter((b) => bedStatus(b, tags) === 'todo');
   $('reviewTodo').hidden = !todo.length;
-  $('reviewTodo').textContent = `Not updated yet: ${todo.join(', ')}`;
+  $('reviewTodo').textContent = `Not updated yet${view() === 'nights' ? '' : ` (${VIEWS[view()].label})`}: ${todo.join(', ')}`;
   // Export replaces the whole file: anything saved to it since this copy was loaded is lost.
-  $('reviewDoc').textContent = `${S.modified ? `This copy of the handoff was last saved ${when(S.modified)}. ` : ''}`
-    + 'Export replaces the file with this copy. If anyone may have edited the handoff since, go back and tap Refresh from Word first, or their changes are lost.';
+  $('reviewSave').hidden = !S.od;
+  $('reviewExport').className = S.od ? 'big' : 'big primary';
+  $('reviewExport').textContent = S.od ? 'Share a copy instead' : 'Export';
+  $('reviewWordHint').hidden = !!S.od;
+  $('reviewDoc').textContent = S.od
+    ? `Save replaces ${S.name} in OneDrive. If someone else changed it there since you opened it, Handoff stops and offers to load their version first, so nothing of theirs is lost.`
+    : `${S.modified ? `This copy of the handoff was last saved ${when(S.modified)}. ` : ''}`
+      + 'Export replaces the file with this copy. If anyone may have edited the handoff since, go back and tap Refresh from Word first, or their changes are lost.';
   show('review');
 }
 
@@ -1867,7 +2280,7 @@ async function exportDoc() {
   S.exported = true;
   save();
   renderHome();
-  toast(`Exported ${name}. Choose "Save Handoff" in the share sheet to replace the file. Check it before relying on it.`);
+  toast(`Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`);
 }
 
 // ---------- helpers ----------
@@ -1927,6 +2340,175 @@ async function readClipboardDoc() {
   return parseDocxPayload(text);
 }
 
+// ---------- OneDrive ----------
+// Runs `fn`; if Microsoft sign-in is needed, saves the session and leaves for the sign-in
+// page, which comes back to this app and continues with `action`.
+async function withOd(action, fn) {
+  if (!OD.clientId()) { openOdSetup(action); return; }
+  try {
+    await fn();
+  } catch (e) {
+    if (!OD.isNeedSignIn(e)) throw e;
+    flushSave();
+    toast('Opening Microsoft sign-in…');
+    await OD.signIn(action);
+  }
+}
+
+function renderOdStart() {
+  const f = OD.lastFile();
+  $('odOpen').textContent = f ? `Open ${f.name} from OneDrive` : 'Open from OneDrive';
+  $('odBrowse').hidden = !f;
+}
+
+async function openOdFile(f) {
+  $('odStatus').hidden = false;
+  $('odStatus').textContent = `Downloading ${f.name}…`;
+  const { bytes, info } = await OD.download(f);
+  $('odStatus').hidden = true;
+  const r = await loadIncoming(info.name, bytes);
+  if (!r) { renderHome(); return; }
+  S.od = info;
+  OD.rememberFile(info);
+  save();
+  renderHome();
+  if (r === 'opened') toast(`Opened ${info.name} from OneDrive.`);
+}
+
+async function refreshOd() {
+  const { bytes, info } = await OD.download(S.od);
+  if (!(await rebase(info.name, bytes))) { toast('Refresh cancelled. Nothing changed.'); renderHome(); return false; }
+  S.od = info;
+  save();
+  renderHome();
+  return true;
+}
+
+async function saveOd() {
+  const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
+  $('reviewSave').disabled = true;
+  $('reviewSave').textContent = 'Saving…';
+  let res;
+  try {
+    res = await OD.replace(S.od, blob);
+  } finally {
+    $('reviewSave').disabled = false;
+    $('reviewSave').textContent = 'Save to OneDrive';
+  }
+  if (res.conflict) {
+    const c = res.conflict;
+    const who = c.by ? ` by ${c.by}` : '';
+    if (confirm(`${S.name} was changed in OneDrive${who} (${when(new Date(c.modified))}) after you opened it. Saving now would erase those changes.\n\nLoad that version and put your changes back on top? Then check it and tap Save again.`)) {
+      await refreshOd();
+    } else {
+      toast('Not saved.');
+    }
+    return;
+  }
+  if (res.locked) {
+    // Someone has the original open. Keep the work safe in a copy beside it.
+    const s = shiftFor(new Date());
+    const copyName = `${S.name.replace(/\.docx$/i, '')} (Handoff ${s.date.getMonth() + 1}-${s.date.getDate()}${s.letter}).docx`;
+    const c = await OD.saveCopy(S.od, res.parentId, copyName, blob);
+    S.notice = { text: `${S.name} is open somewhere else, so OneDrive would not let it be replaced. Your version is saved beside it as "${c.name}".`, items: [
+      'Tap Save to OneDrive again later: once nobody has it open, it replaces the original.',
+      `Or open "${c.name}" in Word, Select All and Copy, then open ${S.name} and Paste over everything.`,
+    ] };
+    save();
+    renderHome();
+    return;
+  }
+  S.od = res.info;
+  S.exported = true;
+  save();
+  renderHome();
+  toast(`Saved. ${S.name} in OneDrive now has your changes.`);
+}
+
+// Folder browser. `odPath` is the stack of folders opened, [] = top level.
+let odPath = [];
+async function renderOdBrowser() {
+  show('od');
+  $('odSetupPanel').hidden = true;
+  $('odBrowser').hidden = false;
+  $('odTitle').textContent = odPath.length ? odPath[odPath.length - 1].name : 'OneDrive';
+  const list = $('odList');
+  list.innerHTML = '<li class="note">Loading…</li>';
+  const entries = await OD.listFolder(odPath[odPath.length - 1] || null);
+  list.innerHTML = '';
+  if (!entries.length) list.innerHTML = '<li class="note">No folders or Word documents here.</li>';
+  for (const e of entries) {
+    const li = document.createElement('li');
+    const b = button(`${e.folder ? '📁' : '📄'} ${e.name}${e.shared ? ' (shared)' : ''}`, 'od-item');
+    b.onclick = () => run(() => withOd('open', async () => {
+      if (e.folder) { odPath.push(e); await renderOdBrowser(); } else await openOdFile(e);
+    }));
+    li.append(b);
+    list.append(li);
+  }
+}
+
+let odSetupAction = null;
+function openOdSetup(action = null) {
+  odSetupAction = action;
+  show('od');
+  $('odBrowser').hidden = true;
+  $('odSetupPanel').hidden = false;
+  $('odTitle').textContent = 'OneDrive setup';
+  $('odClientId').value = OD.clientId();
+  $('odRedirect').textContent = OD.redirectUri();
+  $('odSignOut').hidden = !OD.signedIn();
+}
+
+async function odOpenAction() {
+  const f = OD.lastFile();
+  if (f) await openOdFile(f);
+  else { odPath = []; await renderOdBrowser(); }
+}
+
+$('odOpen').onclick = () => run(() => withOd('open', odOpenAction));
+$('odBrowse').onclick = () => run(() => withOd('browse', async () => { odPath = []; await renderOdBrowser(); }));
+$('odOpenOther').onclick = () => run(() => withOd('browse', async () => { odPath = []; await renderOdBrowser(); }));
+$('odRefresh').onclick = () => run(() => withOd('refresh', refreshOd));
+$('reviewSave').onclick = () => run(() => withOd('save', saveOd));
+$('odSettings').onclick = () => openOdSetup();
+$('odSettings2').onclick = () => openOdSetup();
+$('odBack').onclick = () => {
+  if (!$('odBrowser').hidden && odPath.length) { odPath.pop(); run(() => withOd('browse', renderOdBrowser)); return; }
+  renderHome();
+};
+$('odSetupSave').onclick = () => run(async () => {
+  const id = $('odClientId').value.trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('That is not an app ID. Copy the "Application (client) ID" from the app registration.');
+  OD.setClientId(id);
+  const action = odSetupAction || 'browse';
+  odSetupAction = null;
+  if (action === 'save' && S) { openReview(); return; }
+  await withOd(action, action === 'open' ? odOpenAction : async () => { odPath = []; await renderOdBrowser(); });
+});
+$('odSignOut').onclick = () => { OD.signOut(); renderOdStart(); toast('Signed out of Microsoft on this phone.'); renderHome(); };
+
+// Back from Microsoft sign-in: restore the session the redirect left behind, then continue.
+async function afterSignIn() {
+  let action;
+  try {
+    action = await OD.completeSignIn();
+  } catch (e) {
+    const saved = await loadSaved();
+    if (saved) await resumeSaved(saved);
+    throw e;
+  }
+  if (!action) return;
+  const saved = await loadSaved();
+  if (saved && !S) await resumeSaved(saved);
+  renderOdStart();
+  if (action === 'save' && S && S.od) { openReview(); toast('Signed in. Tap Save to OneDrive again.'); return; }
+  if (action === 'refresh' && S && S.od) { await refreshOd(); return; }
+  if (action === 'open') { await odOpenAction(); return; }
+  odPath = [];
+  await renderOdBrowser();
+}
+
 // ---------- wiring ----------
 $('open').onclick = () => $('file').click();
 $('openOther').onclick = () => $('file').click();
@@ -1982,8 +2564,7 @@ $('text').oninput = () => {
 function insertCurrent() {
   const text = $('text').value.trim();
   if (!text) return false;
-  addEntry(currentBed, `${currentTag()} ${text}`);
-  return true;
+  return addText(currentBed, text);
 }
 $('insert').onclick = () => {
   if (!insertCurrent()) return;
@@ -2082,7 +2663,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 renderHome();
-renderStart();
+renderStart().then(() => run(afterSignIn));
 
 })();</script>
 </body>
