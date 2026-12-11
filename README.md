@@ -23,18 +23,14 @@ Everything runs on the phone. There are no network calls (a CSP `connect-src 'no
    - **Admit**: tap an open bed, or tap **+ Admit patient**, and type the patient line. It goes in as a bed line in bed-number order, formatted like the other bed lines, and the bed's seen, note and empty marks are cleared for the new patient. To admit into a bed that still has a patient, discharge them first. Tap a red missing bed to fill that number. Numbers outside 31–72 work too; the phone remembers them so they are found again next time.
    - Refresh from Word replays discharges and admissions too. If the newer copy already has that bed empty, or already has the patient you admitted, it counts as done. If someone else put a different patient in the bed, it is listed for you to sort out by hand.
    - **Refresh from Word**: if anyone else edits the handoff, share the newest copy to **Send to Handoff** and tap Refresh from Word before exporting. It loads that copy and puts your changes back on top, so theirs aren't overwritten. Anything that no longer fits (for example a line you edited that they changed) is listed for you to redo. Your lines are only put back under the same patient: if a bed's patient line is different in the newer copy (someone discharged and admitted, or changed the bed line), your lines for that bed are listed instead, never added under the new patient. It asks first if the copy has a different file name from the one you opened, or was last saved before it. The list stays until you tap Dismiss, even if iOS closes the app. Opening or pasting a newer copy of the same file offers the same thing.
-5. **Tap Export**. The review screen lists every line you added, edited or deleted, bed by bed, and the beds still not updated. It also shows when your copy of the handoff was last saved: Export replaces the whole file, so if anyone may have edited it since, go back and Refresh from Word first. Tap **Export** there, then choose **Save Handoff** in the share sheet. The export has the same name as the file you opened, and the shortcut writes it over that file, so you keep one up-to-date document.
-   - Don't use **Save to Files** for this: iOS never replaces there, it saves a second file named `... 2.docx`. Choosing **Word** in the share sheet also makes a new copy each time.
+5. **Tap Export**. The review screen lists every line you added, edited or deleted, bed by bed, and the beds still not updated. It also shows when your copy of the handoff was last saved: Export replaces the whole file, so if anyone may have edited it since, go back and Refresh from Word first. Tap **Export** there, then save it over the original through Word:
+   - In the share sheet choose **Word**.
+   - In Word tap **⋯** → **Save a Copy**, pick the folder the handoff lives in (OneDrive › Handoff Updates), keep the name and tap **Replace** when Word asks. The export already has the same name as the file you opened, so this keeps one up-to-date document.
+   - Don't use **Save to Files**: iOS never replaces there, it saves a second file named `... 2.docx`. Just opening the export in Word without Save a Copy also leaves a separate copy.
 6. **Open the document and check it** before relying on it. Then tap **Clear all**. It asks first while the session has changes, because an export only opens the share sheet and can't tell whether the file was saved.
 
 ## iOS Shortcuts (set up once)
-A web app on iPhone can't write over a file in Files and can't appear in Word's share sheet. These two shortcuts, made in the **Shortcuts** app, do those two jobs.
-
-**Save Handoff** (replaces the file when you export)
-1. New shortcut, named `Save Handoff`. Tap ⓘ → turn on **Show in Share Sheet**. Under Share Sheet types, keep only **Files**.
-2. Add **Save File**. It saves the Shortcut Input.
-3. Turn off **Ask Where to Save**, tap the folder and pick the folder the handoff lives in (the OneDrive or iCloud folder).
-4. Turn on **Overwrite If File Exists**.
+A web app on iPhone can't appear in Word's share sheet, so a shortcut made in the **Shortcuts** app brings the document over. (Saving goes through Word, above. The Shortcuts app can't write into OneDrive folders, so a save shortcut only works if the handoff is in iCloud Drive.)
 
 **Send to Handoff** (brings a document over from Word)
 1. New shortcut, named `Send to Handoff`. Tap ⓘ → turn on **Show in Share Sheet**, types **Files** only.
@@ -43,7 +39,7 @@ A web app on iPhone can't write over a file in Files and can't appear in Word's 
 4. Add **Copy to Clipboard** with that Text. Under its options turn on **Local Only** and set **Expire At** to `In 5 minutes`, so the document doesn't sit on the clipboard or go to your Mac.
 5. Optional: add **Show Notification** saying `Open Handoff and tap Paste from Word`.
 
-Try both with a test document first. If the OneDrive folder can't be picked in Save File, keep the handoff in iCloud Drive instead.
+Try it with a test document first.
 
 **If Paste from Word says there's no Word document**, the message says what it found instead:
 - *Clipboard is empty*: the shortcut didn't run to the end, or the clipboard expired. Check that **Expire At** really reads `In 5 minutes` (an empty or past date clears it at once); if unsure, turn Expire At off.

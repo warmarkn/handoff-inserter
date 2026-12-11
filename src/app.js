@@ -926,7 +926,7 @@ async function exportDoc() {
   S.exported = true;
   save();
   renderHome();
-  toast(`Exported ${name}. Choose "Save Handoff" in the share sheet to replace the file. Check it before relying on it.`);
+  toast(`Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`);
 }
 
 // ---------- helpers ----------

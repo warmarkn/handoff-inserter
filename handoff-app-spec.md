@@ -17,7 +17,7 @@ An iPhone app-like tool (PWA) that inserts hospital course text into the correct
 3. Tap a bed, type or dictate the entry (iOS keyboard mic).
 4. Preview shows the tag and where the text will land. Tag can be overridden.
 5. Tap Insert. Repeat for other beds.
-6. Tap Export. The share sheet gets the edited document under the opened file's name. The "Save Handoff" shortcut writes it back over the original.
+6. Tap Export. The share sheet gets the edited document under the opened file's name. Open it in Word and Save a Copy over the original (Word offers Replace for OneDrive files).
 
 ## Document structure assumptions
 - Each patient block starts with a paragraph beginning with a typed bed number.
@@ -37,7 +37,7 @@ An iPhone app-like tool (PWA) that inserts hospital course text into the correct
 - Append only for older text: lines from earlier shifts are never modified or deleted.
 - Lines from the current shift can be edited or deleted: lines added or edited this session, and lines starting with the current shift tag (clock or override). This covers reopening your own export later in the same shift. The tag itself is kept; only the text after it changes. Edits keep the paragraph's formatting and can be undone.
 - Multiple entries in the same bed stack in the order entered.
-- The export keeps the opened file's name. iOS web apps cannot write to Files directly and Save to Files never replaces (it adds " 2"), so overwriting goes through the Save Handoff shortcut. iOS web apps cannot be share targets either, so a document arrives from Word through the Send to Handoff shortcut and the clipboard.
+- The export keeps the opened file's name. iOS web apps cannot write to Files directly and Save to Files never replaces (it adds " 2"), and the Shortcuts app cannot write into OneDrive folders, so overwriting goes through Word's Save a Copy, which offers Replace. iOS web apps cannot be share targets either, so a document arrives from Word through the Send to Handoff shortcut and the clipboard.
 
 ## Entry format
 `<tag> <text>`, e.g. `10/16D Extubated, tolerating RA.`
