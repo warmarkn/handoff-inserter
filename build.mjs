@@ -17,10 +17,11 @@ function inlineModule(src) {
   return `const { ${names.join(', ')} } = (() => {\n${body}\nreturn { ${names.join(', ')} };\n})();`;
 }
 
-const [jszip, tag, core, app, css, html, sw] = await Promise.all([
+const [jszip, tag, core, od, app, css, html, sw] = await Promise.all([
   read('node_modules/jszip/dist/jszip.min.js'),
   read('src/tag.js'),
   read('src/core.js'),
+  read('src/onedrive.js'),
   read('src/app.js'),
   read('src/app.css'),
   read('src/index.template.html'),
@@ -32,6 +33,7 @@ const js = [
   '"use strict";',
   inlineModule(tag),
   inlineModule(core),
+  `const OD = (() => {\n${inlineModule(od)}\nreturn { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace };\n})();`,
   `(() => {\n${app.replace(IMPORT_RE, '')}\n})();`,
 ].join('\n');
 

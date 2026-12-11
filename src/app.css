@@ -232,3 +232,10 @@ button.chip { border: none; min-height: 36px; }
 .bed .checkmark { position: absolute; bottom: 3px; right: 6px; font-size: 10px; font-weight: 700; }
 .bed .checkmark.all { color: var(--done-text); }
 .bed .checkmark ~ .seenmark { right: auto; left: 6px; }
+
+.od-list { list-style: none; padding: 0; margin: 0; }
+.od-list li { margin-bottom: 8px; }
+button.od-item { width: 100%; text-align: left; min-height: 48px; }
+#odClientId { width: 100%; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); box-sizing: border-box; }
+.view-seg { display: flex; margin-bottom: 12px; }
+.view-seg button { flex: 1; min-width: 0; font-size: 15px; }

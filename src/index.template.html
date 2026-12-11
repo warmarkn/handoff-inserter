@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.livefilestore.com; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -22,11 +22,18 @@
 
   <div id="start">
     <button id="resume" class="big primary" hidden></button>
+    <button id="odOpen" class="big primary">Open from OneDrive</button>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin:-4px 0 12px">
+      <button id="odBrowse" class="link" hidden>Choose another OneDrive file</button>
+      <button id="odSettings" class="link">OneDrive setup</button>
+    </div>
+    <p class="note" id="odStatus" hidden></p>
     <button id="open" class="big">Open handoff .docx</button>
     <button id="paste" class="big">Paste from Word</button>
     <div class="card note">
-      Pick the handoff from Files, or in Word share it to the "Send to Handoff" shortcut and tap Paste from Word.
-      Export keeps the file's name: open it in Word, then Save a Copy over the original and choose Replace. Nothing leaves this phone.
+      Open from OneDrive signs in to your Microsoft account; Save then replaces the file there in one tap.
+      The other two buttons work offline: pick the handoff from Files, or share it from Word to the "Send to Handoff" shortcut and tap Paste from Word.
+      Then Export, open it in Word and Save a Copy over the original, choosing Replace.
     </div>
   </div>
 
@@ -37,7 +44,11 @@
       <ul id="noticeItems"></ul>
       <button id="noticeDismiss">Dismiss</button>
     </div>
+    <div class="seg view-seg" role="group" aria-label="Which beds">
+      <button id="view-side1"></button><button id="view-side2"></button><button id="view-consults"></button><button id="view-nights"></button>
+    </div>
     <div class="summary" id="summary"></div>
+    <p class="note" id="viewEmpty" hidden></p>
     <div class="grid" id="grid"></div>
     <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
     <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, or to discharge the patient. Tap an open bed to admit.</p>
@@ -49,10 +60,13 @@
       If anyone else edits the handoff, tap <b>Refresh from Word</b> before you export: share the newest copy to "Send to Handoff", then tap it, and your changes are put back on top of it.
       Session is saved on this device until you tap Clear all. iOS may clear it if the app sits unused, so export promptly.
       <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap">
+        <button id="odRefresh" hidden>Refresh from OneDrive</button>
         <button id="refresh">Refresh from Word</button>
+        <button id="odOpenOther">Open from OneDrive</button>
         <button id="openOther">Open another</button>
         <button id="pasteOther">Paste from Word</button>
         <button id="clearAll">Clear all</button>
+        <button id="odSettings2" class="link">OneDrive setup</button>
       </div>
     </div>
   </div>
@@ -146,8 +160,30 @@
   <p class="note" id="reviewDoc"></p>
   <p class="note" id="reviewEmpty" hidden>No changes yet.</p>
   <div id="reviewList"></div>
+  <button id="reviewSave" class="big primary" hidden>Save to OneDrive</button>
   <button id="reviewExport" class="big primary">Export</button>
-  <p class="note">Then choose Word in the share sheet. In Word tap ⋯ → Save a Copy, pick the handoff's OneDrive folder, keep the name and choose Replace.</p>
+  <p class="note" id="reviewWordHint">Then choose Word in the share sheet. In Word tap ⋯ → Save a Copy, pick the handoff's OneDrive folder, keep the name and choose Replace.</p>
+</section>
+
+<section id="odScreen" class="screen" hidden>
+  <header>
+    <button class="link" id="odBack">‹ Back</button>
+    <h1 id="odTitle">OneDrive</h1>
+  </header>
+  <div id="odBrowser">
+    <p class="note">Tap a folder to open it, then tap the handoff.</p>
+    <ul class="od-list" id="odList"></ul>
+  </div>
+  <div id="odSetupPanel" hidden>
+    <div class="card note">
+      Handoff signs in with a Microsoft app registration of your own. Make one once (steps in the README) with this redirect URI, type <b>Single-page application</b>:
+      <p><code id="odRedirect" style="user-select:all; word-break:break-all"></code></p>
+      Then paste its <b>Application (client) ID</b> here.
+    </div>
+    <input id="odClientId" placeholder="Application (client) ID" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
+    <button id="odSetupSave" class="big primary" style="margin-top:10px">Save and continue</button>
+    <button id="odSignOut" class="big" hidden>Sign out of Microsoft</button>
+  </div>
 </section>
 
 <div class="sheet" id="addBed" hidden>

@@ -2,7 +2,7 @@
 // Loads the synthetic fixture, inserts entries, undoes, exports, resumes after reload,
 // then verifies the exported .docx with python-docx.
 import http from 'node:http';
-import { readFile, mkdir, readdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -378,6 +378,102 @@ print('ok')`;
   const b33 = await blockText();
   check(!b33.some((t) => t.endsWith(' Extubated, on RA.')) && b33.some((t) => t.endsWith(' Extubated, on 2L NC.')), 'the edit for the old patient was not applied to bed 33');
   await backHome();
+
+  // Bed views: Side 1 (31-52), Side 2 (53-72), Consults (outside 31-72), Nights (all).
+  const gridBeds = () => page.$$eval('#grid .bed', (els) => els.map((e) => Number(e.dataset.bed)));
+  await page.tap('#view-side2');
+  let gb = await gridBeds();
+  check(gb.length > 0 && gb.every((b) => b >= 53 && b <= 72), `Side 2 shows only beds 53-72 (${gb.length})`);
+  await page.tap('#view-side1');
+  gb = await gridBeds();
+  check(gb.length > 0 && gb.every((b) => b >= 31 && b <= 52), `Side 1 shows only beds 31-52 (${gb.length})`);
+  await page.tap('#view-consults');
+  gb = await gridBeds();
+  check(gb.every((b) => b < 31 || b > 72), `Consults shows only beds outside 31-72 (${gb.join(',') || 'none'})`);
+  await page.tap('#view-nights');
+  gb = await gridBeds();
+  check(gb.some((b) => b <= 52) && gb.some((b) => b >= 53), 'Nights shows all beds');
+
+  // OneDrive, with Microsoft's sign-in and Graph faked in the page.
+  const od = await browser.newPage();
+  await od.emulate(KnownDevices['iPhone 15 Pro']);
+  od.on('pageerror', (e) => problems.push(`od: ${e.message}`));
+  od.on('dialog', (d) => d.accept());
+  const fixtureB64 = (await readFile(fixture)).toString('base64');
+  await od.evaluateOnNewDocument((b64) => {
+    localStorage.setItem('handoff.od.cfg', JSON.stringify({ clientId: '00000000-0000-0000-0000-000000000001' }));
+    localStorage.setItem('handoff.od.tok', JSON.stringify({ access: 'tok', exp: Date.now() + 3600e3, refresh: 'r' }));
+    const fileBytes = () => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const srv = window.__od = { cTag: 'c1', eTag: 'e1', puts: [], content: fileBytes() };
+    const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+    const meta = () => ({ id: 'I1', name: 'sign out.docx', cTag: srv.cTag, eTag: srv.eTag, lastModifiedDateTime: '2026-12-10T22:00:00Z', lastModifiedBy: { user: { displayName: 'Dr Other' } } });
+    window.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if (u === 'https://dl.test/I1') return new Response(srv.content);
+      if (u.includes('/me/drive/root/children')) return json({ value: [{ id: 'F1', name: 'Handoff Updates', folder: {}, parentReference: { driveId: 'D1' } }, { id: 'X', name: 'notes.txt', file: {}, parentReference: { driveId: 'D1' } }] });
+      if (u.includes('/me/drive/sharedWithMe')) return json({ value: [] });
+      if (u.includes('/drives/D1/items/F1/children')) return json({ value: [{ id: 'I1', name: 'sign out.docx', file: {}, parentReference: { driveId: 'D1' } }] });
+      if (u.includes('/drives/D1/items/I1/content') && opts.method === 'PUT') {
+        if (opts.headers['if-match'] !== srv.eTag) return json({}, 412);
+        srv.content = new Uint8Array(await opts.body.arrayBuffer());
+        srv.puts.push(srv.content.length);
+        srv.cTag = `c${srv.puts.length + 1}`; srv.eTag = `e${srv.puts.length + 1}`;
+        return json(meta(), 200);
+      }
+      if (u.includes('/drives/D1/items/I1?')) return json({ ...meta(), '@microsoft.graph.downloadUrl': 'https://dl.test/I1' });
+      return json({ error: { message: `unexpected ${u}` } }, 500);
+    };
+  }, fixtureB64);
+  await od.goto(url);
+  await od.waitForSelector('#odOpen');
+  check(await od.$eval('#odOpen', (e) => e.textContent) === 'Open from OneDrive', 'OneDrive button on start screen');
+  await od.tap('#odOpen');
+  await od.waitForFunction(() => [...document.querySelectorAll('#odList button')].some((b) => b.textContent.includes('Handoff Updates')));
+  check(await od.$$eval('#odList button', (bs) => bs.length) === 1, 'browser lists folders and .docx only');
+  await od.tap('#odList button');
+  await od.waitForFunction(() => [...document.querySelectorAll('#odList button')].some((b) => b.textContent.includes('sign out.docx')));
+  await od.tap('#odList button');
+  await od.waitForSelector('#loaded:not([hidden]) #grid .bed');
+  check((await od.$eval('#filename', (e) => e.textContent)).startsWith('☁︎ OneDrive · sign out.docx'), 'opened sign out.docx from OneDrive');
+  const odTap = async (sel) => { await od.$eval(sel, (e) => e.scrollIntoView({ block: 'center' })); await od.tap(sel); };
+  await odTap('#grid .bed[data-bed="31"]');
+  await od.waitForSelector('#bed:not([hidden])');
+  await od.type('#text', 'Saved straight to OneDrive.');
+  await od.$eval('#insert', (e) => e.click());
+  await od.waitForSelector('#home:not([hidden])');
+  await new Promise((r) => setTimeout(r, 300));
+  await odTap('#export');
+  await od.waitForSelector('#review:not([hidden])');
+  check(!(await od.$eval('#reviewSave', (e) => e.hidden)), 'review offers Save to OneDrive');
+  await odTap('#reviewSave');
+  await od.waitForFunction(() => document.getElementById('toast').textContent.startsWith('Saved.'));
+  const saved = await od.evaluate(() => btoa(String.fromCharCode(...window.__od.content)));
+  const savedPath = path.join(dl, 'od-saved.docx');
+  await writeFile(savedPath, Buffer.from(saved, 'base64'));
+  check(execFileSync('python3', ['-c', `import sys, docx
+t = [p.text for p in docx.Document(sys.argv[1]).paragraphs]
+assert any(x.endswith(' Saved straight to OneDrive.') for x in t)
+print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced with the new entry (python-docx)');
+
+  // Someone else saves the file in OneDrive: Save stops, loads theirs and keeps ours on top.
+  await od.evaluate(() => { window.__od.cTag = 'other'; window.__od.eTag = 'eOther'; });
+  await odTap('#grid .bed[data-bed="32"]');
+  await od.waitForSelector('#bed:not([hidden])');
+  await od.type('#text', 'Second entry.');
+  await od.$eval('#insert', (e) => e.click());
+  await od.waitForSelector('#home:not([hidden])');
+  await new Promise((r) => setTimeout(r, 300));
+  await odTap('#export');
+  await od.waitForSelector('#review:not([hidden])');
+  await odTap('#reviewSave');
+  await od.waitForFunction(() => /Loaded the newest/.test(document.getElementById('toast').textContent));
+  check(await od.evaluate(() => window.__od.puts.length) === 1, 'conflict: nothing overwritten');
+  await odTap('#export');
+  await od.waitForSelector('#review:not([hidden])');
+  await odTap('#reviewSave');
+  await od.waitForFunction(() => window.__od.puts.length === 2);
+  check(true, 'after refresh, Save replaces the newer version');
+  await od.close();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {

@@ -35,6 +35,17 @@ test('detects beds, ignores stray numbers, reports missing', async () => {
   assert.match(paraText(scan.beds.find((b) => b.bed === 38).para), /^38 \w+, Test/);
 });
 
+test('beds 33, 35, 49, 51, 65, 67 and 69 do not exist on the unit, so they are never reported missing', async () => {
+  const { doc } = await load();
+  for (const n of [33, 35, 49, 51, 65, 67, 69]) {
+    const p = detectBeds(doc).beds.find((b) => b.bed === n).para;
+    p.parentNode.removeChild(p);
+  }
+  const scan = detectBeds(doc);
+  assert.ok(!scan.beds.some((b) => [33, 35, 49, 51, 65, 67, 69].includes(b.bed)));
+  assert.deepEqual(scan.missing, [44]);
+});
+
 test('anchor skips trailing blanks; falls back to bed line when no body', async () => {
   const { doc } = await load();
   const scan = detectBeds(doc);

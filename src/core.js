@@ -8,6 +8,8 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 
 export const BED_MIN = 31;
 export const BED_MAX = 72;
+// Numbers in the range that are not real beds on the unit, so never reported missing.
+export const NO_BED = new Set([33, 35, 49, 51, 65, 67, 69]);
 const BED_RE = /^\s*(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;
@@ -115,7 +117,7 @@ export function detectBeds(doc, extra = new Set()) {
   });
   const found = new Set(beds.map((b) => b.bed));
   const missing = [];
-  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n)) missing.push(n);
+  for (let n = BED_MIN; n <= BED_MAX; n++) if (!found.has(n) && !NO_BED.has(n)) missing.push(n);
   return { paras, texts, beds, missing };
 }
 
