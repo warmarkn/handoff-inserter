@@ -14,6 +14,7 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
    - If the bed already has a line from this shift (same tag), new text is added to the end of that line instead of starting another one; the preview shows the line with the addition. A full stop goes between them if the line doesn't end in punctuation.
    - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Edit** next to it changes the summary: Save shows the old and new text and asks first. Undo puts it back. Editing the summary doesn't count as this shift's note, so the bed stays amber until you add one. **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
    - **Daily checklist** (under Mark seen): tick SAT/SBT, sedation, lines, prophylaxis, glucose, antibiotics, code status and family update as you go. **Edit list** changes the items. Ticks stay on the phone, never go into the document and are kept until 6 hours after the shift ends (midnight after a day shift, noon after a night); the grid shows progress such as 5/8.
+   - **Reminders** (above the checklist): type what and pick a time, then tap **Add**. A time already past today means tomorrow. Due reminders are listed at the top of the home screen with **Done**, the bed shows ⏰ on the grid, and a message pops up when one comes due while the app is open. They stay on the phone, never go into the document, and are dropped when a new patient is admitted to the bed. A web app can't alert you while it's closed, so tick **Also add to iOS Reminders** to send each one to the Reminders app as well (set up the Handoff Reminder shortcut below). That copy goes into Reminders, and to iCloud if you sync it, so write the task and bed only, never a name.
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
    - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.
@@ -68,6 +69,15 @@ Try it with a test document first.
 - *Encoded data, but not a Word document*: Base64 Encode is encoding something other than the shared file. Its input must be **Shortcut Input**.
 - *A PDF* or *a link*: in Word use **Send a Copy** with the **Word Document** format.
 To check the shortcut with a test document, run it from Word, then paste into a new note: the note should show the file name followed by text starting `UEsDB`. Name and code on the same line is fine.
+
+**Handoff Reminder** (optional: puts a reminder into iOS Reminders with an alert)
+1. New shortcut, named exactly `Handoff Reminder`. Don't turn on Show in Share Sheet.
+2. Add **Split Text**: Shortcut Input, by **New Lines**.
+3. Add **Get Item from List**: **First Item** of Split Text. Then **Get Item from List**: **Last Item** of Split Text, and after it **Get Dates from Input** on that item.
+4. Add **Add New Reminder**: the title is the First Item, tap **Show More**, turn on **Remind Me** at the **Dates** from step 3, and pick the list you want.
+5. In Handoff, tick **Also add to iOS Reminders** under a bed's reminders. Adding one opens Shortcuts, which runs this and leaves the reminder in Reminders. Swipe back to Handoff.
+
+A **Changes not saved** line on the home screen says since when, with **Save to OneDrive** (or **Review & export**) next to it. It turns orange after 30 minutes, and in the last half hour before 18:00 and 06:00.
 
 **Tag.** The tag comes from the clock:
 - 06:00–17:59 → D

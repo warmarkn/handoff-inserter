@@ -604,6 +604,35 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   check(await sp.$eval('#tag', (e) => e.textContent) === '12/14N', 'after 06:00 the night tag is kept');
   await sp.$$eval('#shiftAskBed button', (bs) => bs.find((b) => b.textContent === 'Switch to 12/15D').click());
   check(await sp.$eval('#tag', (e) => e.textContent) === '12/15D', 'Switch uses the new shift');
+
+  // Reminders: add one for 07:00 on bed 40; it shows on the grid, then comes due.
+  await sp.type('#remText', 'Recheck lactate');
+  await sp.$eval('#remTime', (e) => { e.value = '07:00'; });
+  await sp.$eval('#remAdd', (e) => e.click());
+  check((await sp.$$eval('#remList li', (els) => els.map((e) => e.textContent))).join('|') === '07:00Recheck lactateDone', 'reminder listed on the bed');
+  await spBack();
+  check(await sp.$eval('#grid .bed[data-bed="40"] .remmark', (e) => !e.classList.contains('due')), 'grid shows a pending reminder');
+  check(await sp.$eval('#dueCard', (e) => e.hidden), 'nothing due yet');
+  check(!(await sp.$eval('#unsavedBar', (e) => e.hidden)), 'unsaved changes shown on the home screen');
+  check(await sp.$eval('#unsavedSave', (e) => e.textContent) === 'Review & export', 'unsaved bar offers export');
+  await setClock('2026-12-15T07:05:00');
+  await spBed(40);
+  await spBack();
+  check((await sp.$eval('#dueCard', (e) => e.textContent)).includes('Bed 40: Recheck lactate'), 'due reminder listed at the top');
+  check(await sp.$eval('#grid .bed[data-bed="40"] .remmark', (e) => e.classList.contains('due')), 'grid flags the due reminder');
+  await sp.$$eval('#dueCard button', (bs) => bs.find((b) => b.textContent === 'Done').click());
+  check(await sp.$eval('#dueCard', (e) => e.hidden), 'Done clears the reminder');
+  check(await sp.$$eval('#grid .bed[data-bed="40"] .remmark', (e) => e.length) === 0, 'grid badge gone');
+  // A time already past today means tomorrow.
+  await spBed(40);
+  await sp.type('#remText', 'Family meeting');
+  await sp.$eval('#remTime', (e) => { e.value = '06:00'; });
+  await sp.$eval('#remAdd', (e) => e.click());
+  check((await sp.$eval('#remList', (e) => e.textContent)).startsWith('06:00 tomorrow'), 'past time goes to tomorrow');
+  await spBack();
+  await sp.$eval('#unsavedSave', (e) => e.click());
+  await sp.waitForSelector('#review:not([hidden])');
+  check(true, 'unsaved bar opens the review');
   await ctx2.close();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);

@@ -40,6 +40,11 @@
   <div id="loaded" hidden>
     <p class="sub" id="filename"></p>
     <div class="card shiftAsk" id="shiftAskHome" hidden></div>
+    <div class="card dueCard" id="dueCard" hidden></div>
+    <div class="card unsavedBar" id="unsavedBar" hidden>
+      <p id="unsavedText"></p>
+      <button id="unsavedSave" class="primary"></button>
+    </div>
     <div class="card notice" id="notice" hidden>
       <p id="noticeText"></p>
       <ul id="noticeItems"></ul>
@@ -133,6 +138,17 @@
   <div class="markRow">
     <button id="seenToggle" aria-pressed="false">Mark seen</button>
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
+  </div>
+
+  <div class="card" id="remCard">
+    <div class="label note">Reminders</div>
+    <ul class="rems" id="remList"></ul>
+    <div class="remAdd">
+      <input type="text" id="remText" placeholder="e.g. Recheck lactate" autocapitalize="sentences" aria-label="Reminder">
+      <input type="time" id="remTime" aria-label="Time">
+      <button id="remAdd">Add</button>
+    </div>
+    <label class="note remIos"><input type="checkbox" id="remIos"> Also add to iOS Reminders (needs the Handoff Reminder shortcut)</label>
   </div>
 
   <div class="card" id="checkCard">
