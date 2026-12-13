@@ -239,3 +239,35 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 #odClientId { width: 100%; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); box-sizing: border-box; }
 .view-seg { display: flex; margin-bottom: 12px; }
 .view-seg button { flex: 1; min-width: 0; font-size: 15px; }
+#summaryEditor textarea { min-height: 120px; margin-top: 6px; }
+#summaryEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#summaryEditor .editRow button { flex: 1; }
+/* shift change: which shift new notes are tagged with */
+.shiftAsk { border-color: var(--override); }
+.shiftAsk p { margin: 0 0 8px; }
+.shiftAsk .editRow { display: flex; gap: 8px; }
+.shiftAsk .editRow button { flex: 1; }
+/* reminders and unsaved changes */
+.unsavedBar { display: flex; align-items: center; gap: 10px; }
+.unsavedBar p { margin: 0; flex: 1; font-size: 15px; }
+.unsavedBar.late { border-color: var(--override); }
+.unsavedBar.late p { color: var(--override); font-weight: 600; }
+.dueCard { border-color: var(--override); }
+.dueCard h2 { margin: 0 0 6px; font-size: 15px; color: var(--override); }
+.rems { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rems li { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.rems li .when { font-weight: 700; min-width: 3.2em; }
+.rems li .what { flex: 1; overflow-wrap: anywhere; }
+.rems li.due .when, .rems li.due .what { color: var(--override); }
+.remAdd { display: flex; gap: 6px; margin-top: 6px; }
+.remAdd #remText { flex: 1; min-width: 0; }
+.remAdd #remTime { width: 8.5em; }
+.remIos { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.bed .remmark { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font-size: 11px; }
+.bed .remmark.due { filter: drop-shadow(0 0 2px var(--override)); }
+/* candy progress: 1 per bed seen, 1 per note signed, goal 16 */
+.candy { margin-bottom: 12px; }
+.candyHead { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.candyTrack { height: 14px; border-radius: 7px; background: var(--card); border: 1px solid var(--line, #d0d5dd); overflow: hidden; }
+.candyFill { height: 100%; width: 0; background: linear-gradient(90deg, #f472b6, #a78bfa, #60a5fa); transition: width .3s; }
+.candy.full .candyFill { background: linear-gradient(90deg, #f59e0b, #f472b6); }

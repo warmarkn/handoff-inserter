@@ -509,6 +509,147 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   check((await od.$eval('#noticeText', (e) => e.textContent)).includes('open somewhere else'), 'locked: notice explains');
   await od.close();
 
+  // Summary edit and shift change, in a fresh profile with the clock set by the test.
+  const ctx2 = await browser.createBrowserContext();
+  const sp = await ctx2.newPage();
+  await sp.emulate(KnownDevices['iPhone 15 Pro']);
+  sp.on('pageerror', (e) => problems.push(`shift: ${e.message}`));
+  sp.on('dialog', (d) => d.accept());
+  await sp.evaluateOnNewDocument(() => {
+    const RD = Date;
+    const now = () => Number(localStorage.getItem('e2e.now')) || RD.now();
+    window.Date = class extends RD {
+      constructor(...a) { if (a.length) super(...a); else super(now()); }
+      static now() { return now(); }
+    };
+  });
+  const setClock = (iso) => sp.evaluate((t) => localStorage.setItem('e2e.now', String(new Date(t).getTime())), iso);
+  await sp.goto(url);
+  await setClock('2026-12-14T17:30:00');
+  await sp.reload();
+  await (await sp.$('#file')).uploadFile(fixture);
+  await sp.waitForSelector('#grid .bed');
+  const spBed = async (n) => {
+    await sp.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.click());
+    await sp.waitForSelector('#bed:not([hidden])');
+  };
+  const spBack = async () => { await sp.$eval('#back', (e) => e.click()); await sp.waitForSelector('#home:not([hidden])'); };
+
+  // Summary: edit after a confirm; not counted as this shift's note; undo puts it back.
+  await spBed(34);
+  check(await sp.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history for bed 34.', 'summary shown');
+  await sp.$eval('#summaryEdit', (e) => e.click());
+  check(await sp.$eval('#summaryInput', (e) => e.value) === 'HPI: fake history for bed 34.', 'summary editor holds the text');
+  await sp.$eval('#summaryInput', (e) => { e.value = 'HPI: fake history, now trached.'; });
+  await sp.$eval('#summarySave', (e) => e.click());
+  check(await sp.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history, now trached.', 'summary updated');
+  check(await sp.$$eval('#block .line .edit', (e) => e.length) === 0, 'summary not editable as a shift line');
+  await spBack();
+  check(await sp.$$eval('#grid .bed.done', (e) => e.length) === 0, 'summary edit does not mark the bed updated');
+  check(await sp.$eval('#undo', (e) => e.textContent) === 'Undo (bed 34)', 'summary edit can be undone');
+  await sp.$eval('#export', (e) => e.click());
+  await sp.waitForSelector('#review:not([hidden])');
+  check((await sp.$eval('#reviewList', (e) => e.textContent)).includes('Edited summary'), 'review lists the summary edit');
+  await sp.$eval('#reviewBack', (e) => e.click());
+  await new Promise((r) => setTimeout(r, 600));
+  await sp.goto(url);
+  await sp.waitForSelector('#resume:not([hidden])');
+  await sp.$eval('#resume', (e) => e.click());
+  await sp.waitForSelector('#grid .bed');
+  await spBed(34);
+  check(await sp.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history, now trached.', 'summary edit survives resume');
+  await spBack();
+  await sp.$eval('#undo', (e) => e.click());
+  await spBed(34);
+  check(await sp.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history for bed 34.', 'undo restores the summary');
+
+  // Shift change: a note at 17:30 is 12/14D. At 18:20 the app keeps 12/14D and asks.
+  await sp.type('#text', 'Day note.');
+  await sp.$eval('#insert', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  check(await sp.$eval('#shiftAskHome', (e) => e.hidden), 'no shift question during the shift');
+  await new Promise((r) => setTimeout(r, 600));
+  await setClock('2026-12-14T18:20:00');
+  await sp.goto(url);
+  await sp.waitForSelector('#resume:not([hidden])');
+  await sp.$eval('#resume', (e) => e.click());
+  await sp.waitForSelector('#grid .bed');
+  check(!(await sp.$eval('#shiftAskHome', (e) => e.hidden)), 'after 18:00 the home screen asks about the shift');
+  check((await sp.$eval('#shiftAskHome', (e) => e.textContent)).includes('12/14D shift ended at 18:00'), 'question names the ended shift');
+  check(await sp.$$eval('#grid .bed.done', (e) => e.length) === 1, 'day note still counts as this shift');
+  await spBed(36);
+  check(await sp.$eval('#tag', (e) => e.textContent) === '12/14D', 'late note keeps the day tag until you answer');
+  await sp.$$eval('#shiftAskBed button', (bs) => bs.find((b) => b.textContent === 'Keep 12/14D').click());
+  check(await sp.$eval('#shiftAskBed', (e) => e.hidden), 'question gone after Keep');
+  await sp.type('#text', 'Late day note.');
+  await sp.$eval('#insert', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  await spBed(36);
+  check((await sp.$$eval('#block .line .text', (els) => els.map((e) => e.textContent))).at(-1) === '12/14D Late day note.', 'late note tagged 12/14D');
+  await spBack();
+  // Next morning (more than 6 h after the day shift ended): the clock's tag, no question.
+  await setClock('2026-12-15T07:00:00');
+  await spBed(38);
+  check(await sp.$eval('#tag', (e) => e.textContent) === '12/15D', 'next shift uses the clock');
+  check(await sp.$eval('#shiftAskBed', (e) => e.hidden), 'no question once the grace period is over');
+  await spBack();
+  // Switch: a night note at 06:30 after choosing the new shift is tagged with the day.
+  await setClock('2026-12-15T05:00:00');
+  await spBed(38);
+  await sp.type('#text', 'Night note.');
+  await sp.$eval('#insert', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  await setClock('2026-12-15T06:30:00');
+  await spBed(40);
+  check(await sp.$eval('#tag', (e) => e.textContent) === '12/14N', 'after 06:00 the night tag is kept');
+  await sp.$$eval('#shiftAskBed button', (bs) => bs.find((b) => b.textContent === 'Switch to 12/15D').click());
+  check(await sp.$eval('#tag', (e) => e.textContent) === '12/15D', 'Switch uses the new shift');
+
+  // Reminders: add one for 07:00 on bed 40; it shows on the grid, then comes due.
+  await sp.type('#remText', 'Recheck lactate');
+  await sp.$eval('#remTime', (e) => { e.value = '07:00'; });
+  await sp.$eval('#remAdd', (e) => e.click());
+  check((await sp.$$eval('#remList li', (els) => els.map((e) => e.textContent))).join('|') === '07:00Recheck lactateDone', 'reminder listed on the bed');
+  await spBack();
+  check(await sp.$eval('#grid .bed[data-bed="40"] .remmark', (e) => !e.classList.contains('due')), 'grid shows a pending reminder');
+  check(await sp.$eval('#dueCard', (e) => e.hidden), 'nothing due yet');
+  check(!(await sp.$eval('#unsavedBar', (e) => e.hidden)), 'unsaved changes shown on the home screen');
+  check(await sp.$eval('#unsavedSave', (e) => e.textContent) === 'Review & export', 'unsaved bar offers export');
+  await setClock('2026-12-15T07:05:00');
+  await spBed(40);
+  await spBack();
+  check((await sp.$eval('#dueCard', (e) => e.textContent)).includes('Bed 40: Recheck lactate'), 'due reminder listed at the top');
+  check(await sp.$eval('#grid .bed[data-bed="40"] .remmark', (e) => e.classList.contains('due')), 'grid flags the due reminder');
+  await sp.$$eval('#dueCard button', (bs) => bs.find((b) => b.textContent === 'Done').click());
+  check(await sp.$eval('#dueCard', (e) => e.hidden), 'Done clears the reminder');
+  check(await sp.$$eval('#grid .bed[data-bed="40"] .remmark', (e) => e.length) === 0, 'grid badge gone');
+  // A time already past today means tomorrow.
+  await spBed(40);
+  await sp.type('#remText', 'Family meeting');
+  await sp.$eval('#remTime', (e) => { e.value = '06:00'; });
+  await sp.$eval('#remAdd', (e) => e.click());
+  check((await sp.$eval('#remList', (e) => e.textContent)).startsWith('06:00 tomorrow'), 'past time goes to tomorrow');
+  await spBack();
+  await sp.$eval('#unsavedSave', (e) => e.click());
+  await sp.waitForSelector('#review:not([hidden])');
+  check(true, 'unsaved bar opens the review');
+
+  // Candy: one per bed seen, one per note signed, out of 16.
+  await sp.$eval('#reviewBack', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  check((await sp.$eval('#candyText', (e) => e.textContent)).startsWith('🍬 0/16'), 'candy starts at 0/16');
+  await spBed(41);
+  await sp.$eval('#seenToggle', (e) => e.click());
+  await spBack();
+  const spHold = async (n) => sp.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await spHold(41);
+  await sp.waitForSelector('#bedMenu:not([hidden])');
+  await sp.$eval('#menuSigned', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  check(await sp.$eval('#candyText', (e) => e.textContent) === '🍬 2/16 (1 seen, 1 signed)', 'seen and signed earn 2 candies');
+  check(await sp.$eval('#candyFill', (e) => e.style.width) === '12.5%', 'candy bar fills 2/16');
+  await ctx2.close();
+
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {
   await browser.close();

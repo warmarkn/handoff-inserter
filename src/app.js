@@ -25,6 +25,7 @@ let S = null;
 let currentBed = null;
 let editing = null; // { index, body } while a line on the bed screen is being edited
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
+let summaryLine = null; // the bed's summary line ({ index, text }) shown on the bed screen
 
 // Bed numbers outside 31–72 that the user added. Kept on the phone (numbers only, no PHI)
 // so the same beds are found again when the document is reopened on a later shift.
@@ -86,11 +87,17 @@ function flushSave() {
   if (!S) return;
   dbOp('readwrite', (s) => s.put({
     name: S.name, bytes: S.bytes, ops: S.ops, drafts: S.drafts, exported: S.exported, notice: S.notice, od: S.od || null, savedAt: Date.now(),
+    unsavedSince: S.unsavedSince || null,
   }, KEY));
 }
 // iOS can close a backgrounded app without warning: write a pending save at once.
 const flushIfPending = () => { if (saveTimer) flushSave(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushIfPending(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flushIfPending(); return; }
+  // Back from the background, maybe past a shift change: show the right tag and question.
+  if (S && !$('home').hidden) renderHome();
+  else if (S && !$('bed').hidden && !editing) renderPreview();
+});
 window.addEventListener('pagehide', flushIfPending);
 
 // ---------- session ----------
@@ -140,13 +147,14 @@ async function rebase(name, bytes) {
       s.undos.push(rec);
       s.ops.push(r.op);
     } else if (r.status === 'present') {
-      if (r.para) s.mine.add(r.para);
+      if (r.para && !op.summary) s.mine.add(r.para);
       present++;
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
     }
   });
   s.exported = s.ops.length === 0;
+  s.unsavedSince = s.exported ? null : (old.unsavedSince || Date.now());
   S = s;
   editing = null;
   changed();
@@ -181,7 +189,8 @@ function applyOp(s, op) {
     const wasMine = s.mine.delete(old);
     if (op.kind === 'edit') {
       rec = { ...replaceEntry(s.doc, old, op.line), wasMine };
-      s.mine.add(rec.node);
+      // A summary edit isn't a note for this shift: the bed stays "not updated".
+      if (!op.summary) s.mine.add(rec.node);
     } else {
       rec = { ...deleteEntry(old), wasMine };
     }
@@ -220,7 +229,9 @@ function changed() {
 function doOp(op) {
   S.undos.push(applyOp(S, op));
   S.ops.push(op);
+  if (S.exported || !S.unsavedSince) S.unsavedSince = Date.now();
   S.exported = false;
+  noteActivity();
   changed();
 }
 
@@ -255,10 +266,11 @@ function undoLast() {
   if (!op) return;
   revertOp(S, op, rec);
   S.exported = S.ops.length === 0;
+  if (S.exported) S.unsavedSince = null;
   changed();
   if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
   if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
-  const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
+  const what = op.summary ? 'Put back summary' : { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
 
@@ -266,11 +278,67 @@ function undoLast() {
 // (the clock's, or the override's while backfilling). Only these can be edited, so a
 // reopened export from earlier in the shift is editable and older notes are not.
 function shiftTags() {
-  const clock = shiftFor(new Date());
-  const tags = [formatTag(clock.date, clock.letter)];
+  const clock = shiftFor(new Date()), base = baseShift();
+  const tags = [formatTag(clock.date, clock.letter), formatTag(base.date, base.letter)];
   if (override) tags.push(formatTag(override.date, override.letter));
-  return tags;
+  return [...new Set(tags)];
 }
+
+// Shift change. The shift you were working (the one your last change or mark was made in)
+// is kept after 18:00/06:00, so a late note for the day still gets the day's tag. The app
+// asks once (banner on the home and bed screens); until you answer, it keeps your shift.
+// It goes back to the clock MARK_GRACE_HOURS after that shift ends, or when you switch.
+const LS_SHIFT = 'handoff.shift', LS_SHIFT_ANSWER = 'handoff.shiftAnswer';
+const tagOf = (x) => formatTag(x.date, x.letter);
+function endedShift(now = new Date()) {
+  const w = readLS(LS_SHIFT, null);
+  if (!w || !w.date) return null;
+  const ws = { date: fromISODate(w.date), letter: w.letter };
+  const t = tagOf(ws);
+  if (t !== tagOf(prevShift(shiftFor(now))) || !liveMarkTags(now).includes(t)) return null;
+  return ws;
+}
+function shiftChoice(ws) {
+  const a = readLS(LS_SHIFT_ANSWER, null);
+  return a && a.tag === tagOf(ws) ? a.choice : null;
+}
+// The shift for new notes and marks when no override is on.
+function baseShift(now = new Date()) {
+  const ws = endedShift(now);
+  return ws && shiftChoice(ws) !== 'switch' ? ws : shiftFor(now);
+}
+function noteActivity() {
+  if (override) return;
+  const b = baseShift();
+  writeLS(LS_SHIFT, { date: toISODate(b.date), letter: b.letter });
+}
+function renderShiftAsk() {
+  const ws = endedShift();
+  const ask = !!ws && !shiftChoice(ws) && !override;
+  for (const id of ['shiftAskHome', 'shiftAskBed']) {
+    const el = $(id);
+    el.hidden = !ask;
+    el.innerHTML = '';
+    if (!ask) continue;
+    const t = tagOf(ws), now = makeTagNow();
+    const p = document.createElement('p');
+    p.textContent = `Your ${t} shift ended at ${ws.letter === 'D' ? '18:00' : '06:00'}. New notes are still tagged ${t}.`;
+    const keep = button(`Keep ${t}`, 'primary');
+    const sw = button(`Switch to ${now}`);
+    const answer = (choice) => () => {
+      writeLS(LS_SHIFT_ANSWER, { tag: t, choice });
+      if (choice === 'switch') noteActivity();
+      if (!$('bed').hidden) renderBed(); else renderHome();
+    };
+    keep.onclick = answer('keep');
+    sw.onclick = answer('switch');
+    const row = document.createElement('div');
+    row.className = 'editRow';
+    row.append(keep, sw);
+    el.append(p, row);
+  }
+}
+const makeTagNow = () => tagOf(shiftFor(new Date()));
 
 function isMine(line, tags = shiftTags()) {
   return S.mine.has(line.para) || tags.some((t) => line.text.startsWith(`${t} `));
@@ -289,7 +357,8 @@ function readLS(key, fallback) {
 function writeLS(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('storage', e); }
 }
-const clockTag = () => { const c = shiftFor(new Date()); return formatTag(c.date, c.letter); };
+// Marks are tagged with your shift (kept past the shift change, see baseShift).
+const clockTag = () => tagOf(baseShift());
 // Same storage for "seen" (you've seen the patient this shift). Seen is separate from
 // updated: it never touches the Word file and doesn't change the amber/green state.
 const LS_SEEN = 'handoff.seen';
@@ -300,6 +369,7 @@ function setMarked(key, bed, on) {
   const e = Object.fromEntries(Object.entries(readLS(key, {})).filter(([, t]) => isLive(t)));
   if (on) e[bed] = clockTag(); else delete e[bed];
   writeLS(key, e);
+  noteActivity();
 }
 const isEmptyBed = (bed) => marked(LS_EMPTY, bed);
 const setEmptyBed = (bed, on) => setMarked(LS_EMPTY, bed, on);
@@ -338,6 +408,7 @@ function setTicked(bed, done) {
   const all = Object.fromEntries(Object.entries(readLS(LS_CHECKS, {})).filter(([, v]) => isLive(v.tag)));
   if (done.length) all[bed] = { tag: clockTag(), done }; else delete all[bed];
   writeLS(LS_CHECKS, all);
+  noteActivity();
 }
 
 // 'done' (has a line from this shift), 'empty' (marked empty) or 'todo'.
@@ -387,7 +458,7 @@ function adjacentBed(from, step) {
 
 // ---------- tag ----------
 function currentShift() {
-  return override || shiftFor(new Date());
+  return override || baseShift();
 }
 
 function currentTag() {
@@ -421,6 +492,10 @@ function renderHome() {
   $('filename').textContent = (S.od ? '☁︎ OneDrive · ' : '') + (S.modified ? `${S.name} · last saved ${when(S.modified)}` : S.name);
   $('odRefresh').hidden = !S.od;
   renderViewSeg();
+  renderShiftAsk();
+  renderUnsaved();
+  renderDue();
+  renderCandy();
   const beds = viewBeds();
   $('viewEmpty').hidden = beds.length + openBeds().filter(inView).length > 0;
   $('viewEmpty').textContent = `No ${VIEWS[view()].label === 'Consults' ? 'consult' : VIEWS[view()].label} beds in this document.`;
@@ -484,6 +559,15 @@ function renderHome() {
       cm.textContent = `${nt}/${nc}`;
       btn.append(cm);
       btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, checklist ${nt} of ${nc}`);
+    }
+    const rs = remsFor(b);
+    if (rs.length) {
+      const due = rs.some(isDue);
+      const rm = document.createElement('span');
+      rm.className = 'remmark' + (due ? ' due' : '');
+      rm.textContent = '⏰';
+      btn.append(rm);
+      btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, ${rs.length} reminder${rs.length === 1 ? '' : 's'}${due ? ', due' : ''}`);
     }
     if (seenB) {
       btn.classList.add('seen');
@@ -603,6 +687,7 @@ async function renderStart() {
 async function resumeSaved(saved) {
   await startSession(saved.name, saved.bytes, saved.ops || saved.entries, saved.drafts || {}, saved.exported, saved.notice || null);
   S.od = saved.od || null;
+  S.unsavedSince = S.exported ? null : (saved.unsavedSince || saved.savedAt || Date.now());
 }
 
 // ---------- UI: bed ----------
@@ -650,6 +735,7 @@ function renderBed() {
   renderPreview();
   renderSummary();
   renderBlock();
+  renderRems();
   renderChecks();
   renderEmpty();
   renderPhrases();
@@ -676,6 +762,10 @@ function renderSummary() {
   $('summaryCard').hidden = !summary;
   $('summaryText').textContent = summary ? summary.text : '';
   $('summaryText').classList.remove('open');
+  summaryLine = summary;
+  $('summaryText').hidden = false;
+  $('summaryEdit').hidden = false;
+  $('summaryEditor').hidden = true;
 
   const cur = currentShift();
   const prev = prevShift(cur);
@@ -748,7 +838,8 @@ function addPhrase(p) {
 function renderPreview() {
   const tag = currentTag();
   $('tag').textContent = tag;
-  $('tag').classList.toggle('override', !!override);
+  $('tag').classList.toggle('override', tag !== makeTagNow());
+  renderShiftAsk();
   $('tagEdit').textContent = override ? 'Override on' : 'Change';
   const s = currentShift();
   $('ovDate').value = toISODate(s.date);
@@ -895,6 +986,7 @@ $('addBedSave').onclick = () => {
   setNote(bed, null);
   setEmptyBed(bed, false);
   setTicked(bed, []);
+  writeRems(readRems().filter((r) => r.bed !== bed));
   openBed(bed);
   toast(`Admitted to bed ${bed}`);
 };
@@ -923,7 +1015,7 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
+      label.textContent = op.summary ? 'Edited summary' : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
       if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge') {
         const was = document.createElement('div');
@@ -984,6 +1076,7 @@ async function exportDoc() {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
   S.exported = true;
+  S.unsavedSince = null;
   save();
   renderHome();
   toast(`Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`);
@@ -1126,6 +1219,7 @@ async function saveOd() {
   }
   S.od = res.info;
   S.exported = true;
+  S.unsavedSince = null;
   save();
   renderHome();
   toast(`Saved. ${S.name} in OneDrive now has your changes.`);
@@ -1249,6 +1343,7 @@ $('clearAll').onclick = () => run(async () => {
   writeLS(LS_SEEN, {});
   writeLS(LS_PENDED, {});
   writeLS(LS_SIGNED, {});
+  writeRems([]);
   await clearSaved();
   await renderStart();
   renderHome();
@@ -1362,6 +1457,163 @@ $('ovDate').onchange = () => {
 $('ovD').onclick = () => setOverride(currentShift().date, 'D');
 $('ovN').onclick = () => setOverride(currentShift().date, 'N');
 $('ovReset').onclick = () => { override = null; editing = null; $('overridePanel').hidden = true; renderBed(); };
+
+// ---------- candy ----------
+// A little reward: one candy for each bed marked seen and one for each note signed (live
+// phone marks, all beds), towards a goal of 16 a shift. Counts past 16 keep going.
+const CANDY_GOAL = 16;
+function renderCandy() {
+  const beds = S.scan.beds.map((b) => b.bed);
+  const seen = beds.filter(isSeen).length;
+  const signed = beds.filter((b) => noteStatus(b) === 'signed').length;
+  const n = seen + signed;
+  $('candy').classList.toggle('full', n >= CANDY_GOAL);
+  $('candy').setAttribute('aria-valuenow', String(Math.min(n, CANDY_GOAL)));
+  $('candyFill').style.width = `${Math.min(100, (n / CANDY_GOAL) * 100)}%`;
+  $('candyText').textContent = n >= CANDY_GOAL
+    ? `🍬 ${n}/${CANDY_GOAL} 🎉 Goal reached (${seen} seen, ${signed} signed)`
+    : `🍬 ${n}/${CANDY_GOAL} (${seen} seen, ${signed} signed)`;
+}
+
+// ---------- unsaved changes ----------
+// The home screen says how long changes have gone unsaved, with Save (OneDrive) or Export
+// one tap away. It turns orange after 30 minutes, or in the last 30 minutes of a shift.
+const UNSAVED_LATE_MIN = 30;
+function nearShiftEnd(now = new Date()) {
+  const m = now.getHours() * 60 + now.getMinutes();
+  return (m >= 17 * 60 + 30 && m < 18 * 60) || (m >= 5 * 60 + 30 && m < 6 * 60);
+}
+function ago(ms) {
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return `${h} h ${min % 60} min ago`;
+}
+function renderUnsaved() {
+  const show = !!S && !S.exported && S.ops.length > 0;
+  $('unsavedBar').hidden = !show;
+  if (!show) return;
+  const since = S.unsavedSince || Date.now();
+  const late = Date.now() - since >= UNSAVED_LATE_MIN * 60000 || nearShiftEnd();
+  $('unsavedBar').classList.toggle('late', late);
+  $('unsavedText').textContent = `Changes not saved since ${hhmm(since)} (${ago(Date.now() - since)}).${nearShiftEnd() ? ' Shift ends soon.' : ''}`;
+  $('unsavedSave').textContent = S.od ? 'Save to OneDrive' : 'Review & export';
+}
+$('unsavedSave').onclick = () => (S.od ? run(() => withOd('save', saveOd)) : openReview());
+
+// ---------- reminders ----------
+// Per-patient reminders ("Recheck lactate" at 14:00), kept on the phone. Due ones are listed
+// at the top of the home screen and flagged on the grid; while the app is open a toast says
+// when one comes due. A web app can't alert while it's closed, so each reminder can also go
+// to iOS Reminders through the "Handoff Reminder" shortcut. Admitting a new patient to the
+// bed drops that bed's reminders; finished ones are dropped 12 hours after they were due.
+const LS_REMS = 'handoff.reminders', LS_REM_IOS = 'handoff.remIos';
+const REM_KEEP_MS = 12 * 3600e3;
+const readRems = () => readLS(LS_REMS, []).filter((r) => Date.now() - r.at < REM_KEEP_MS);
+const writeRems = (rs) => writeLS(LS_REMS, rs);
+const remsFor = (bed) => readRems().filter((r) => r.bed === bed).sort((a, b) => a.at - b.at);
+const isDue = (r) => r.at <= Date.now();
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const dayNote = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? '' : ' tomorrow');
+function remRow(r, withBed) {
+  const li = document.createElement('li');
+  li.className = isDue(r) ? 'due' : '';
+  const w = document.createElement('span');
+  w.className = 'when';
+  w.textContent = hhmm(r.at) + dayNote(r.at);
+  const t = withBed ? button(`Bed ${r.bed}: ${r.text}`, 'link what') : document.createElement('span');
+  if (withBed) t.onclick = () => { if (S.scan.beds.some((b) => b.bed === r.bed)) openBed(r.bed); };
+  else { t.className = 'what'; t.textContent = r.text; }
+  const done = button('Done');
+  done.setAttribute('aria-label', `Done: bed ${r.bed} ${r.text}`);
+  done.onclick = () => {
+    writeRems(readRems().filter((x) => x.id !== r.id));
+    if (!$('bed').hidden) renderRems(); else renderHome();
+  };
+  li.append(w, t, done);
+  return li;
+}
+function renderRems() {
+  const list = $('remList');
+  list.innerHTML = '';
+  for (const r of remsFor(currentBed)) list.append(remRow(r, false));
+  if (!$('remTime').value) {
+    const d = new Date(Date.now() + 3600e3);
+    $('remTime').value = `${String(d.getHours()).padStart(2, '0')}:00`;
+  }
+  $('remIos').checked = !!readLS(LS_REM_IOS, false);
+}
+function renderDue() {
+  const due = readRems().filter(isDue).sort((a, b) => a.at - b.at);
+  const card = $('dueCard');
+  card.hidden = !due.length;
+  card.innerHTML = '';
+  if (!due.length) return;
+  const h = document.createElement('h2');
+  h.textContent = `Due now (${due.length})`;
+  const ul = document.createElement('ul');
+  ul.className = 'rems';
+  for (const r of due) ul.append(remRow(r, true));
+  card.append(h, ul);
+}
+// Today at hh:mm, or tomorrow if that time has passed.
+function remAt(value, now = new Date()) {
+  const [h, m] = value.split(':').map(Number);
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+  if (d <= now) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+$('remIos').onchange = () => writeLS(LS_REM_IOS, $('remIos').checked);
+$('remAdd').onclick = () => {
+  const text = $('remText').value.trim().replace(/\s*\n\s*/g, ' ');
+  if (!text || !$('remTime').value) { toast('Enter what and when.'); return; }
+  const at = remAt($('remTime').value);
+  const r = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, bed: currentBed, text, at };
+  writeRems([...readRems(), r]);
+  $('remText').value = '';
+  renderRems();
+  toast(`Reminder for bed ${currentBed} at ${hhmm(at)}${dayNote(at)}`);
+  if ($('remIos').checked) {
+    // The shortcut gets two lines: the title, then the date and time for the alert.
+    const d = new Date(at);
+    const when = `${toISODate(d)} ${hhmm(at)}`;
+    location.href = `shortcuts://run-shortcut?name=${encodeURIComponent('Handoff Reminder')}&input=text&text=${encodeURIComponent(`Bed ${currentBed}: ${text}\n${when}`)}`;
+  }
+};
+// While the app is open: say when a reminder comes due, and keep the home screen current.
+const announced = new Set(readRems().filter(isDue).map((r) => r.id));
+setInterval(() => {
+  if (!S || document.hidden) return;
+  const fresh = readRems().filter((r) => isDue(r) && !announced.has(r.id));
+  for (const r of fresh) announced.add(r.id);
+  if (fresh.length) toast(`Due: ${fresh.map((r) => `bed ${r.bed} ${r.text}`).join('; ')}`);
+  if (!$('home').hidden) { renderUnsaved(); renderDue(); if (fresh.length) renderHome(); }
+  else if (!$('bed').hidden && fresh.length) renderRems();
+}, 30000);
+
+// The summary (first paragraph under the bed line) is older text, so it is read-only in the
+// block, but it goes stale: Edit replaces it after a confirm showing old and new. Undo and
+// Refresh from Word treat it like any edit; it doesn't count as this shift's note.
+$('summaryEdit').onclick = () => {
+  if (!summaryLine) return;
+  $('summaryInput').value = summaryLine.text;
+  $('summaryText').hidden = true;
+  $('summaryEdit').hidden = true;
+  $('summaryEditor').hidden = false;
+  $('summaryInput').focus();
+};
+$('summaryCancel').onclick = () => renderSummary();
+$('summarySave').onclick = () => {
+  const l = summaryLine;
+  const line = $('summaryInput').value.replace(/\s*\n+\s*/g, ' ').trim();
+  if (!l || !line || line === l.text) { renderSummary(); return; }
+  if (lineTag(line)) { alert('A summary can\'t start with a shift tag. Add notes with the box below instead.'); return; }
+  if (!confirm(`Change the summary for bed ${currentBed}?\n\nWas:\n${l.text}\n\nNow:\n${line}`)) return;
+  doOp({ kind: 'edit', summary: true, bed: currentBed, index: l.index, prev: l.text, line, bedLine: bedLineOf(currentBed) });
+  toast(`Updated the summary for bed ${currentBed}`);
+  renderBed();
+};
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

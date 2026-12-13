@@ -12,21 +12,23 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
    - From **Files**: open Handoff, tap **Open handoff .docx** and pick the file.
 3. **Tap a bed.** The keyboard comes up; tap its mic to dictate. The preview shows the block's last line and your new line under it. Tap **Insert**.
    - If the bed already has a line from this shift (same tag), new text is added to the end of that line instead of starting another one; the preview shows the line with the addition. A full stop goes between them if the line doesn't end in punctuation.
-   - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
+   - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Edit** next to it changes the summary: Save shows the old and new text and asks first. Undo puts it back. Editing the summary doesn't count as this shift's note, so the bed stays amber until you add one. **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
    - **Daily checklist** (under Mark seen): tick SAT/SBT, sedation, lines, prophylaxis, glucose, antibiotics, code status and family update as you go. **Edit list** changes the items. Ticks stay on the phone, never go into the document and are kept until 6 hours after the shift ends (midnight after a day shift, noon after a night); the grid shows progress such as 5/8.
+   - **Reminders** (above the checklist): type what and pick a time, then tap **Add**. A time already past today means tomorrow. Due reminders are listed at the top of the home screen with **Done**, the bed shows ⏰ on the grid, and a message pops up when one comes due while the app is open. They stay on the phone, never go into the document, and are dropped when a new patient is admitted to the bed. A web app can't alert you while it's closed, so tick **Also add to iOS Reminders** to send each one to the Reminders app as well (set up the Handoff Reminder shortcut below). That copy goes into Reminders, and to iCloud if you sync it, so write the task and bed only, never a name.
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
    - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.
    - **Insert & next** inserts and opens the next bed that still needs an entry. **‹ ›** at the top, or a swipe left or right, moves between beds.
    - **Quick phrases** under the text box add a phrase you use often. **Edit phrases** changes the list (one per line, kept on the phone).
-4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red. Beds 33, 35, 49, 51, 65, 67 and 69 don't exist on the unit, so they are never listed as missing.
+4. **Candy bar.** Above the grid, 🍬 counts one candy for each bed marked seen and one for each note signed this shift, towards 16. It follows the seen and signed marks, so it stays on the phone and resets with them.
+5. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red. Beds 32, 33, 35, 49, 51, 55, 65, 67, 69 and 71 don't exist on the unit, so they are never listed as missing.
    - **Side 1 / Side 2 / Consults / Nights** above the grid picks which beds you see: Side 1 is beds 31–52, Side 2 is 53–72, Consults is every bed outside 31–72, and Nights is all of them. The counts, missing list, Insert & next, ‹ › and the review's "not updated" list follow the choice. The phone remembers it.
    - **Hold a bed** for its menu: **Seen**, **Note pended**, **Note signed**, **Empty this shift** and **Discharge patient**. Seen shows a blue outline, notes show a P or S badge, and an empty bed turns grey and no longer counts as not updated. These marks stay on the phone (they are never written into the document) and are kept until 6 hours after the shift ends (midnight after a day shift, noon after a night), or until you tap Clear all.
    - **Discharge patient** (in the hold menu, or at the bottom of the bed screen) removes the patient's whole block from the document: the bed line and every line under it. It asks first and lists the lines that will go; for the last bed in the document it warns that everything after it goes too, so check that no other section is caught. A bed in a table loses its row, and a bed in a text box loses the text box. The bed then shows as **open** (dashed) in the grid. Undo puts the patient back.
    - **Admit**: tap an open bed, or tap **+ Admit patient**, and type the patient line. It goes in as a bed line in bed-number order, formatted like the other bed lines, with a dividing line between the new patient and the one below: where patients are table rows the new patient gets its own row, otherwise the blank or ruled lines the document uses between patients are copied (or, if it has none, a ruled line is added). Undo removes the divider too. The bed's seen, note and empty marks are cleared for the new patient. To admit into a bed that still has a patient, discharge them first. Tap a red missing bed to fill that number. Numbers outside 31–72 work too; the phone remembers them so they are found again next time.
    - Refresh from Word replays discharges and admissions too. If the newer copy already has that bed empty, or already has the patient you admitted, it counts as done. If someone else put a different patient in the bed, it is listed for you to sort out by hand.
    - **Refresh from Word**: if anyone else edits the handoff, share the newest copy to **Send to Handoff** and tap Refresh from Word before exporting. It loads that copy and puts your changes back on top, so theirs aren't overwritten. Anything that no longer fits (for example a line you edited that they changed) is listed for you to redo. Your lines are only put back under the same patient: if a bed's patient line is different in the newer copy (someone discharged and admitted, or changed the bed line), your lines for that bed are listed instead, never added under the new patient. It asks first if the copy has a different file name from the one you opened, or was last saved before it. The list stays until you tap Dismiss, even if iOS closes the app. Opening or pasting a newer copy of the same file offers the same thing.
-5. **Opened from OneDrive: tap Export, then Save to OneDrive.** The review screen lists every change, bed by bed. **Save to OneDrive** replaces the handoff in OneDrive with your version in one tap.
+6. **Opened from OneDrive: tap Export, then Save to OneDrive.** The review screen lists every change, bed by bed. **Save to OneDrive** replaces the handoff in OneDrive with your version in one tap.
    - If someone else saved the file in OneDrive after you opened it, Save stops and offers to load their version and put your changes back on top (as Refresh does), so their changes are kept. Check, then tap Save again.
    - If someone has the file open in a way that locks it, OneDrive won't let anything replace it. Handoff then saves your version beside it, named for the shift (`sign out (Handoff 12-10N).docx`), and says so. Tap Save again later to replace the original once it's closed, or open the copy in Word, Select All, Copy, then open the original and Paste over everything.
    - **Refresh from OneDrive** on the home screen loads the newest version at any time and keeps your changes on top.
@@ -35,7 +37,7 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
    - In the share sheet choose **Word**.
    - In Word tap **⋯** → **Save a Copy**, pick the folder the handoff lives in (OneDrive › Handoff Updates), keep the name and tap **Replace** when Word asks. The export already has the same name as the file you opened, so this keeps one up-to-date document.
    - Don't use **Save to Files**: iOS never replaces there, it saves a second file named `... 2.docx`. Just opening the export in Word without Save a Copy also leaves a separate copy.
-6. **Open the document and check it** before relying on it. Then tap **Clear all**. It asks first while the session has changes, because an export only opens the share sheet and can't tell whether the file was saved.
+7. **Open the document and check it** before relying on it. Then tap **Clear all**. It asks first while the session has changes, because an export only opens the share sheet and can't tell whether the file was saved.
 
 ## OneDrive (set up once)
 Handoff signs in to Microsoft with an app registration of your own. It's free and takes a few minutes on a computer.
@@ -69,10 +71,21 @@ Try it with a test document first.
 - *A PDF* or *a link*: in Word use **Send a Copy** with the **Word Document** format.
 To check the shortcut with a test document, run it from Word, then paste into a new note: the note should show the file name followed by text starting `UEsDB`. Name and code on the same line is fine.
 
+**Handoff Reminder** (optional: puts a reminder into iOS Reminders with an alert)
+1. New shortcut, named exactly `Handoff Reminder`. Don't turn on Show in Share Sheet.
+2. Add **Split Text**: Shortcut Input, by **New Lines**.
+3. Add **Get Item from List**: **First Item** of Split Text. Then **Get Item from List**: **Last Item** of Split Text, and after it **Get Dates from Input** on that item.
+4. Add **Add New Reminder**: the title is the First Item, tap **Show More**, turn on **Remind Me** at the **Dates** from step 3, and pick the list you want.
+5. In Handoff, tick **Also add to iOS Reminders** under a bed's reminders. Adding one opens Shortcuts, which runs this and leaves the reminder in Reminders. Swipe back to Handoff.
+
+A **Changes not saved** line on the home screen says since when, with **Save to OneDrive** (or **Review & export**) next to it. It turns orange after 30 minutes, and in the last half hour before 18:00 and 06:00.
+
 **Tag.** The tag comes from the clock:
 - 06:00–17:59 → D
 - 18:00–23:59 → N
 - 00:00–05:59 → N, dated the previous day
+
+**Shift change.** After 18:00 (or 06:00) the app keeps tagging notes with the shift you were working, so a late note for the day still gets the day's tag. A banner on the home and bed screens asks once: **Keep** that shift, or **Switch** to the new one. Six hours after your shift ended it goes back to the clock on its own. The tag shows in orange whenever it differs from the clock.
 
 To backfill, tap **Change** next to the tag. The override stays on (shown in orange) until you tap **Use clock**.
 

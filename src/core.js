@@ -9,7 +9,7 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 export const BED_MIN = 31;
 export const BED_MAX = 72;
 // Numbers in the range that are not real beds on the unit, so never reported missing.
-export const NO_BED = new Set([33, 35, 49, 51, 65, 67, 69]);
+export const NO_BED = new Set([32, 33, 35, 49, 51, 55, 65, 67, 69, 71]);
 const BED_RE = /^\s*(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;

@@ -39,6 +39,12 @@
 
   <div id="loaded" hidden>
     <p class="sub" id="filename"></p>
+    <div class="card shiftAsk" id="shiftAskHome" hidden></div>
+    <div class="card dueCard" id="dueCard" hidden></div>
+    <div class="card unsavedBar" id="unsavedBar" hidden>
+      <p id="unsavedText"></p>
+      <button id="unsavedSave" class="primary"></button>
+    </div>
     <div class="card notice" id="notice" hidden>
       <p id="noticeText"></p>
       <ul id="noticeItems"></ul>
@@ -46,6 +52,10 @@
     </div>
     <div class="seg view-seg" role="group" aria-label="Which beds">
       <button id="view-side1"></button><button id="view-side2"></button><button id="view-consults"></button><button id="view-nights"></button>
+    </div>
+    <div class="candy" id="candy" role="progressbar" aria-valuemin="0" aria-valuemax="16">
+      <div class="candyHead"><span id="candyText"></span></div>
+      <div class="candyTrack"><div class="candyFill" id="candyFill"></div></div>
     </div>
     <div class="summary" id="summary"></div>
     <p class="note" id="viewEmpty" hidden></p>
@@ -83,9 +93,14 @@
     </div>
   </header>
   <p class="bedline" id="bedLine"></p>
+  <div class="card shiftAsk" id="shiftAskBed" hidden></div>
   <div class="card summaryCard" id="summaryCard" hidden>
-    <div class="label note">Summary</div>
+    <div class="checkHead"><span class="label note">Summary</span><button class="link small" id="summaryEdit">Edit</button></div>
     <p class="summaryText" id="summaryText"></p>
+    <div id="summaryEditor" hidden>
+      <textarea id="summaryInput" autocapitalize="sentences" aria-label="Patient summary"></textarea>
+      <div class="editRow"><button id="summarySave" class="primary">Save</button><button id="summaryCancel">Cancel</button></div>
+    </div>
   </div>
   <div class="card sinceCard">
     <div class="label note" id="sinceLabel">Since last shift</div>
@@ -127,6 +142,17 @@
   <div class="markRow">
     <button id="seenToggle" aria-pressed="false">Mark seen</button>
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
+  </div>
+
+  <div class="card" id="remCard">
+    <div class="label note">Reminders</div>
+    <ul class="rems" id="remList"></ul>
+    <div class="remAdd">
+      <input type="text" id="remText" placeholder="e.g. Recheck lactate" autocapitalize="sentences" aria-label="Reminder">
+      <input type="time" id="remTime" aria-label="Time">
+      <button id="remAdd">Add</button>
+    </div>
+    <label class="note remIos"><input type="checkbox" id="remIos"> Also add to iOS Reminders (needs the Handoff Reminder shortcut)</label>
   </div>
 
   <div class="card" id="checkCard">
