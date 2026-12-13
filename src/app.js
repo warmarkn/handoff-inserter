@@ -25,6 +25,7 @@ let S = null;
 let currentBed = null;
 let editing = null; // { index, body } while a line on the bed screen is being edited
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
+let summaryLine = null; // the bed's summary line ({ index, text }) shown on the bed screen
 
 // Bed numbers outside 31–72 that the user added. Kept on the phone (numbers only, no PHI)
 // so the same beds are found again when the document is reopened on a later shift.
@@ -90,7 +91,12 @@ function flushSave() {
 }
 // iOS can close a backgrounded app without warning: write a pending save at once.
 const flushIfPending = () => { if (saveTimer) flushSave(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushIfPending(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flushIfPending(); return; }
+  // Back from the background, maybe past a shift change: show the right tag and question.
+  if (S && !$('home').hidden) renderHome();
+  else if (S && !$('bed').hidden && !editing) renderPreview();
+});
 window.addEventListener('pagehide', flushIfPending);
 
 // ---------- session ----------
@@ -140,7 +146,7 @@ async function rebase(name, bytes) {
       s.undos.push(rec);
       s.ops.push(r.op);
     } else if (r.status === 'present') {
-      if (r.para) s.mine.add(r.para);
+      if (r.para && !op.summary) s.mine.add(r.para);
       present++;
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
@@ -181,7 +187,8 @@ function applyOp(s, op) {
     const wasMine = s.mine.delete(old);
     if (op.kind === 'edit') {
       rec = { ...replaceEntry(s.doc, old, op.line), wasMine };
-      s.mine.add(rec.node);
+      // A summary edit isn't a note for this shift: the bed stays "not updated".
+      if (!op.summary) s.mine.add(rec.node);
     } else {
       rec = { ...deleteEntry(old), wasMine };
     }
@@ -221,6 +228,7 @@ function doOp(op) {
   S.undos.push(applyOp(S, op));
   S.ops.push(op);
   S.exported = false;
+  noteActivity();
   changed();
 }
 
@@ -258,7 +266,7 @@ function undoLast() {
   changed();
   if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
   if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
-  const what = { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
+  const what = op.summary ? 'Put back summary' : { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
 
@@ -266,11 +274,67 @@ function undoLast() {
 // (the clock's, or the override's while backfilling). Only these can be edited, so a
 // reopened export from earlier in the shift is editable and older notes are not.
 function shiftTags() {
-  const clock = shiftFor(new Date());
-  const tags = [formatTag(clock.date, clock.letter)];
+  const clock = shiftFor(new Date()), base = baseShift();
+  const tags = [formatTag(clock.date, clock.letter), formatTag(base.date, base.letter)];
   if (override) tags.push(formatTag(override.date, override.letter));
-  return tags;
+  return [...new Set(tags)];
 }
+
+// Shift change. The shift you were working (the one your last change or mark was made in)
+// is kept after 18:00/06:00, so a late note for the day still gets the day's tag. The app
+// asks once (banner on the home and bed screens); until you answer, it keeps your shift.
+// It goes back to the clock MARK_GRACE_HOURS after that shift ends, or when you switch.
+const LS_SHIFT = 'handoff.shift', LS_SHIFT_ANSWER = 'handoff.shiftAnswer';
+const tagOf = (x) => formatTag(x.date, x.letter);
+function endedShift(now = new Date()) {
+  const w = readLS(LS_SHIFT, null);
+  if (!w || !w.date) return null;
+  const ws = { date: fromISODate(w.date), letter: w.letter };
+  const t = tagOf(ws);
+  if (t !== tagOf(prevShift(shiftFor(now))) || !liveMarkTags(now).includes(t)) return null;
+  return ws;
+}
+function shiftChoice(ws) {
+  const a = readLS(LS_SHIFT_ANSWER, null);
+  return a && a.tag === tagOf(ws) ? a.choice : null;
+}
+// The shift for new notes and marks when no override is on.
+function baseShift(now = new Date()) {
+  const ws = endedShift(now);
+  return ws && shiftChoice(ws) !== 'switch' ? ws : shiftFor(now);
+}
+function noteActivity() {
+  if (override) return;
+  const b = baseShift();
+  writeLS(LS_SHIFT, { date: toISODate(b.date), letter: b.letter });
+}
+function renderShiftAsk() {
+  const ws = endedShift();
+  const ask = !!ws && !shiftChoice(ws) && !override;
+  for (const id of ['shiftAskHome', 'shiftAskBed']) {
+    const el = $(id);
+    el.hidden = !ask;
+    el.innerHTML = '';
+    if (!ask) continue;
+    const t = tagOf(ws), now = makeTagNow();
+    const p = document.createElement('p');
+    p.textContent = `Your ${t} shift ended at ${ws.letter === 'D' ? '18:00' : '06:00'}. New notes are still tagged ${t}.`;
+    const keep = button(`Keep ${t}`, 'primary');
+    const sw = button(`Switch to ${now}`);
+    const answer = (choice) => () => {
+      writeLS(LS_SHIFT_ANSWER, { tag: t, choice });
+      if (choice === 'switch') noteActivity();
+      if (!$('bed').hidden) renderBed(); else renderHome();
+    };
+    keep.onclick = answer('keep');
+    sw.onclick = answer('switch');
+    const row = document.createElement('div');
+    row.className = 'editRow';
+    row.append(keep, sw);
+    el.append(p, row);
+  }
+}
+const makeTagNow = () => tagOf(shiftFor(new Date()));
 
 function isMine(line, tags = shiftTags()) {
   return S.mine.has(line.para) || tags.some((t) => line.text.startsWith(`${t} `));
@@ -289,7 +353,8 @@ function readLS(key, fallback) {
 function writeLS(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('storage', e); }
 }
-const clockTag = () => { const c = shiftFor(new Date()); return formatTag(c.date, c.letter); };
+// Marks are tagged with your shift (kept past the shift change, see baseShift).
+const clockTag = () => tagOf(baseShift());
 // Same storage for "seen" (you've seen the patient this shift). Seen is separate from
 // updated: it never touches the Word file and doesn't change the amber/green state.
 const LS_SEEN = 'handoff.seen';
@@ -300,6 +365,7 @@ function setMarked(key, bed, on) {
   const e = Object.fromEntries(Object.entries(readLS(key, {})).filter(([, t]) => isLive(t)));
   if (on) e[bed] = clockTag(); else delete e[bed];
   writeLS(key, e);
+  noteActivity();
 }
 const isEmptyBed = (bed) => marked(LS_EMPTY, bed);
 const setEmptyBed = (bed, on) => setMarked(LS_EMPTY, bed, on);
@@ -338,6 +404,7 @@ function setTicked(bed, done) {
   const all = Object.fromEntries(Object.entries(readLS(LS_CHECKS, {})).filter(([, v]) => isLive(v.tag)));
   if (done.length) all[bed] = { tag: clockTag(), done }; else delete all[bed];
   writeLS(LS_CHECKS, all);
+  noteActivity();
 }
 
 // 'done' (has a line from this shift), 'empty' (marked empty) or 'todo'.
@@ -387,7 +454,7 @@ function adjacentBed(from, step) {
 
 // ---------- tag ----------
 function currentShift() {
-  return override || shiftFor(new Date());
+  return override || baseShift();
 }
 
 function currentTag() {
@@ -421,6 +488,7 @@ function renderHome() {
   $('filename').textContent = (S.od ? '☁︎ OneDrive · ' : '') + (S.modified ? `${S.name} · last saved ${when(S.modified)}` : S.name);
   $('odRefresh').hidden = !S.od;
   renderViewSeg();
+  renderShiftAsk();
   const beds = viewBeds();
   $('viewEmpty').hidden = beds.length + openBeds().filter(inView).length > 0;
   $('viewEmpty').textContent = `No ${VIEWS[view()].label === 'Consults' ? 'consult' : VIEWS[view()].label} beds in this document.`;
@@ -676,6 +744,10 @@ function renderSummary() {
   $('summaryCard').hidden = !summary;
   $('summaryText').textContent = summary ? summary.text : '';
   $('summaryText').classList.remove('open');
+  summaryLine = summary;
+  $('summaryText').hidden = false;
+  $('summaryEdit').hidden = false;
+  $('summaryEditor').hidden = true;
 
   const cur = currentShift();
   const prev = prevShift(cur);
@@ -748,7 +820,8 @@ function addPhrase(p) {
 function renderPreview() {
   const tag = currentTag();
   $('tag').textContent = tag;
-  $('tag').classList.toggle('override', !!override);
+  $('tag').classList.toggle('override', tag !== makeTagNow());
+  renderShiftAsk();
   $('tagEdit').textContent = override ? 'Override on' : 'Change';
   const s = currentShift();
   $('ovDate').value = toISODate(s.date);
@@ -923,7 +996,7 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
+      label.textContent = op.summary ? 'Edited summary' : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
       if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge') {
         const was = document.createElement('div');
@@ -1362,6 +1435,29 @@ $('ovDate').onchange = () => {
 $('ovD').onclick = () => setOverride(currentShift().date, 'D');
 $('ovN').onclick = () => setOverride(currentShift().date, 'N');
 $('ovReset').onclick = () => { override = null; editing = null; $('overridePanel').hidden = true; renderBed(); };
+
+// The summary (first paragraph under the bed line) is older text, so it is read-only in the
+// block, but it goes stale: Edit replaces it after a confirm showing old and new. Undo and
+// Refresh from Word treat it like any edit; it doesn't count as this shift's note.
+$('summaryEdit').onclick = () => {
+  if (!summaryLine) return;
+  $('summaryInput').value = summaryLine.text;
+  $('summaryText').hidden = true;
+  $('summaryEdit').hidden = true;
+  $('summaryEditor').hidden = false;
+  $('summaryInput').focus();
+};
+$('summaryCancel').onclick = () => renderSummary();
+$('summarySave').onclick = () => {
+  const l = summaryLine;
+  const line = $('summaryInput').value.replace(/\s*\n+\s*/g, ' ').trim();
+  if (!l || !line || line === l.text) { renderSummary(); return; }
+  if (lineTag(line)) { alert('A summary can\'t start with a shift tag. Add notes with the box below instead.'); return; }
+  if (!confirm(`Change the summary for bed ${currentBed}?\n\nWas:\n${l.text}\n\nNow:\n${line}`)) return;
+  doOp({ kind: 'edit', summary: true, bed: currentBed, index: l.index, prev: l.text, line, bedLine: bedLineOf(currentBed) });
+  toast(`Updated the summary for bed ${currentBed}`);
+  renderBed();
+};
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

@@ -1,5 +1,5 @@
 // App-shell cache so the home-screen app launches offline. VERSION is stamped by build.mjs.
-const VERSION = 'handoff-c65d2e696989';
+const VERSION = 'handoff-2b84cb17a0f1';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

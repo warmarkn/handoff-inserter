@@ -39,6 +39,7 @@
 
   <div id="loaded" hidden>
     <p class="sub" id="filename"></p>
+    <div class="card shiftAsk" id="shiftAskHome" hidden></div>
     <div class="card notice" id="notice" hidden>
       <p id="noticeText"></p>
       <ul id="noticeItems"></ul>
@@ -83,9 +84,14 @@
     </div>
   </header>
   <p class="bedline" id="bedLine"></p>
+  <div class="card shiftAsk" id="shiftAskBed" hidden></div>
   <div class="card summaryCard" id="summaryCard" hidden>
-    <div class="label note">Summary</div>
+    <div class="checkHead"><span class="label note">Summary</span><button class="link small" id="summaryEdit">Edit</button></div>
     <p class="summaryText" id="summaryText"></p>
+    <div id="summaryEditor" hidden>
+      <textarea id="summaryInput" autocapitalize="sentences" aria-label="Patient summary"></textarea>
+      <div class="editRow"><button id="summarySave" class="primary">Save</button><button id="summaryCancel">Cancel</button></div>
+    </div>
   </div>
   <div class="card sinceCard">
     <div class="label note" id="sinceLabel">Since last shift</div>

@@ -12,14 +12,14 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
    - From **Files**: open Handoff, tap **Open handoff .docx** and pick the file.
 3. **Tap a bed.** The keyboard comes up; tap its mic to dictate. The preview shows the block's last line and your new line under it. Tap **Insert**.
    - If the bed already has a line from this shift (same tag), new text is added to the end of that line instead of starting another one; the preview shows the line with the addition. A full stop goes between them if the line doesn't end in punctuation.
-   - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
+   - At the top, **Summary** shows the first paragraph under the bed line (usually the patient summary; tap it to see all of it). **Edit** next to it changes the summary: Save shows the old and new text and asks first. Undo puts it back. Editing the summary doesn't count as this shift's note, so the bed stays amber until you add one. **Since last shift** lists what was written last shift and this shift, so overnight events are the first thing you see on day rounds. An untagged line under a tagged one counts as part of that entry.
    - **Daily checklist** (under Mark seen): tick SAT/SBT, sedation, lines, prophylaxis, glucose, antibiotics, code status and family update as you go. **Edit list** changes the items. Ticks stay on the phone, never go into the document and are kept until 6 hours after the shift ends (midnight after a day shift, noon after a night); the grid shows progress such as 5/8.
    - Under **All text for this bed** you see every line of that patient's block.
    - Lines from this shift have a teal bar and an **Edit** button. Tap it to change the text after the tag, or to delete the line. Older lines are read-only.
    - "This shift" means lines added or edited in this session, plus any line starting with the current shift's tag (or the override tag while backfilling). So if you open the document again later in the shift, the lines you wrote earlier can be edited, and those beds already show as done.
    - **Insert & next** inserts and opens the next bed that still needs an entry. **‹ ›** at the top, or a swipe left or right, moves between beds.
    - **Quick phrases** under the text box add a phrase you use often. **Edit phrases** changes the list (one per line, kept on the phone).
-4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red. Beds 33, 35, 49, 51, 65, 67 and 69 don't exist on the unit, so they are never listed as missing.
+4. **Check the grid.** Amber beds are not updated and green ✓ beds are done. Beds missing from the document are listed in red. Beds 32, 33, 35, 49, 51, 55, 65, 67, 69 and 71 don't exist on the unit, so they are never listed as missing.
    - **Side 1 / Side 2 / Consults / Nights** above the grid picks which beds you see: Side 1 is beds 31–52, Side 2 is 53–72, Consults is every bed outside 31–72, and Nights is all of them. The counts, missing list, Insert & next, ‹ › and the review's "not updated" list follow the choice. The phone remembers it.
    - **Hold a bed** for its menu: **Seen**, **Note pended**, **Note signed**, **Empty this shift** and **Discharge patient**. Seen shows a blue outline, notes show a P or S badge, and an empty bed turns grey and no longer counts as not updated. These marks stay on the phone (they are never written into the document) and are kept until 6 hours after the shift ends (midnight after a day shift, noon after a night), or until you tap Clear all.
    - **Discharge patient** (in the hold menu, or at the bottom of the bed screen) removes the patient's whole block from the document: the bed line and every line under it. It asks first and lists the lines that will go; for the last bed in the document it warns that everything after it goes too, so check that no other section is caught. A bed in a table loses its row, and a bed in a text box loses the text box. The bed then shows as **open** (dashed) in the grid. Undo puts the patient back.
@@ -73,6 +73,8 @@ To check the shortcut with a test document, run it from Word, then paste into a 
 - 06:00–17:59 → D
 - 18:00–23:59 → N
 - 00:00–05:59 → N, dated the previous day
+
+**Shift change.** After 18:00 (or 06:00) the app keeps tagging notes with the shift you were working, so a late note for the day still gets the day's tag. A banner on the home and bed screens asks once: **Keep** that shift, or **Switch** to the new one. Six hours after your shift ended it goes back to the clock on its own. The tag shows in orange whenever it differs from the clock.
 
 To backfill, tap **Change** next to the tag. The override stays on (shown in orange) until you tap **Use clock**.
 

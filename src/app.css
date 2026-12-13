@@ -239,3 +239,11 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 #odClientId { width: 100%; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); box-sizing: border-box; }
 .view-seg { display: flex; margin-bottom: 12px; }
 .view-seg button { flex: 1; min-width: 0; font-size: 15px; }
+#summaryEditor textarea { min-height: 120px; margin-top: 6px; }
+#summaryEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#summaryEditor .editRow button { flex: 1; }
+/* shift change: which shift new notes are tagged with */
+.shiftAsk { border-color: var(--override); }
+.shiftAsk p { margin: 0 0 8px; }
+.shiftAsk .editRow { display: flex; gap: 8px; }
+.shiftAsk .editRow button { flex: 1; }
