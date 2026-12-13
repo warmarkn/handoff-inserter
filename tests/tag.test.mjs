@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeTag, formatTag, fromISODate, toISODate } from '../src/tag.js';
+import { makeTag, formatTag, fromISODate, toISODate, liveMarkTags } from '../src/tag.js';
 
 const at = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi);
 
@@ -50,4 +50,17 @@ test('recent lines: tagged lines and their untagged continuations, not the summa
     .map((text) => ({ text }));
   assert.deepEqual(recentLines(lines, ['10/16D', '10/15N']).map((l) => l.text), ['10/15N fever', 'cultures sent', '10/16D on RA', 'plan']);
   assert.deepEqual(recentLines(lines, ['10/20D']), []);
+});
+
+test('marks stay live for 6 hours after their shift ends', () => {
+  assert.deepEqual(liveMarkTags(at(2026, 12, 13, 17, 59)), ['12/13D']);
+  assert.deepEqual(liveMarkTags(at(2026, 12, 13, 12, 0)), ['12/13D']);
+  // Day shift ends 18:00: its marks last until midnight.
+  assert.deepEqual(liveMarkTags(at(2026, 12, 13, 18, 0)), ['12/13N', '12/13D']);
+  assert.deepEqual(liveMarkTags(at(2026, 12, 13, 23, 59)), ['12/13N', '12/13D']);
+  assert.deepEqual(liveMarkTags(at(2026, 12, 14, 0, 0)), ['12/13N']);
+  // Night shift ends 06:00: its marks last until noon.
+  assert.deepEqual(liveMarkTags(at(2026, 12, 14, 6, 0)), ['12/14D', '12/13N']);
+  assert.deepEqual(liveMarkTags(at(2026, 12, 14, 11, 59)), ['12/14D', '12/13N']);
+  assert.deepEqual(liveMarkTags(at(2027, 1, 1, 7)), ['1/1D', '12/31N']);
 });

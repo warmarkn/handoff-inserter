@@ -61,3 +61,18 @@ export function recentLines(lines, tags) {
   }
   return out;
 }
+
+// Phone-only marks (seen, note pended/signed, empty, checklist ticks) are kept for
+// MARK_GRACE_HOURS after the shift they were made in ends. Tags whose marks are live at `now`:
+// this shift's, plus the previous shift's while within the grace window.
+export const MARK_GRACE_HOURS = 6;
+export function liveMarkTags(now = new Date(), graceHours = MARK_GRACE_HOURS) {
+  const cur = shiftFor(now);
+  const tags = [formatTag(cur.date, cur.letter)];
+  const start = new Date(cur.date.getFullYear(), cur.date.getMonth(), cur.date.getDate(), cur.letter === 'D' ? 6 : 18);
+  if (now - start < graceHours * 3600e3) {
+    const p = prevShift(cur);
+    tags.push(formatTag(p.date, p.letter));
+  }
+  return tags;
+}

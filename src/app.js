@@ -3,7 +3,7 @@ import {
   replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
-import { shiftFor, formatTag, toISODate, fromISODate, prevShift, lineTag, recentLines } from './tag.js';
+import { shiftFor, formatTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines } from './tag.js';
 import * as OD from './onedrive.js';
 /* global JSZip */
 
@@ -281,7 +281,7 @@ function ownLines(bed, tags = shiftTags()) {
 }
 
 // Beds marked empty for a shift: { bed: clock tag when marked }. Only bed numbers, no PHI,
-// so localStorage. A mark lapses when the shift changes.
+// so localStorage. A mark lapses 6 hours after the end of the shift it was made in.
 const LS_EMPTY = 'handoff.empty', LS_PHRASES = 'handoff.phrases';
 function readLS(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -293,11 +293,12 @@ const clockTag = () => { const c = shiftFor(new Date()); return formatTag(c.date
 // Same storage for "seen" (you've seen the patient this shift). Seen is separate from
 // updated: it never touches the Word file and doesn't change the amber/green state.
 const LS_SEEN = 'handoff.seen';
-const marked = (key, bed) => readLS(key, {})[bed] === clockTag();
+// A mark stays live until MARK_GRACE_HOURS after the end of the shift it was made in.
+const isLive = (tag) => liveMarkTags(new Date()).includes(tag);
+const marked = (key, bed) => isLive(readLS(key, {})[bed]);
 function setMarked(key, bed, on) {
-  const now = clockTag();
-  const e = Object.fromEntries(Object.entries(readLS(key, {})).filter(([, t]) => t === now));
-  if (on) e[bed] = now; else delete e[bed];
+  const e = Object.fromEntries(Object.entries(readLS(key, {})).filter(([, t]) => isLive(t)));
+  if (on) e[bed] = clockTag(); else delete e[bed];
   writeLS(key, e);
 }
 const isEmptyBed = (bed) => marked(LS_EMPTY, bed);
@@ -314,7 +315,7 @@ function setNote(bed, v) {
 
 // Daily checklist: the items (editable, like quick phrases) and, per bed, the items ticked
 // this shift: { bed: { tag, done: [item] } }. Phone only, never written to the document;
-// ticks lapse when the shift changes, like Seen.
+// ticks lapse 6 hours after the shift ends, like Seen.
 const LS_CHECKLIST = 'handoff.checklist', LS_CHECKS = 'handoff.checks';
 const DEFAULT_CHECKLIST = [
   'SAT / SBT',
@@ -329,14 +330,13 @@ const DEFAULT_CHECKLIST = [
 const checklist = () => readLS(LS_CHECKLIST, DEFAULT_CHECKLIST);
 function ticked(bed) {
   const e = readLS(LS_CHECKS, {})[bed];
-  if (!e || e.tag !== clockTag()) return [];
+  if (!e || !isLive(e.tag)) return [];
   const items = new Set(checklist());
   return e.done.filter((i) => items.has(i));
 }
 function setTicked(bed, done) {
-  const now = clockTag();
-  const all = Object.fromEntries(Object.entries(readLS(LS_CHECKS, {})).filter(([, v]) => v.tag === now));
-  if (done.length) all[bed] = { tag: now, done }; else delete all[bed];
+  const all = Object.fromEntries(Object.entries(readLS(LS_CHECKS, {})).filter(([, v]) => isLive(v.tag)));
+  if (done.length) all[bed] = { tag: clockTag(), done }; else delete all[bed];
   writeLS(LS_CHECKS, all);
 }
 
