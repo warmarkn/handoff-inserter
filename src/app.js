@@ -495,6 +495,7 @@ function renderHome() {
   renderShiftAsk();
   renderUnsaved();
   renderDue();
+  renderCandy();
   const beds = viewBeds();
   $('viewEmpty').hidden = beds.length + openBeds().filter(inView).length > 0;
   $('viewEmpty').textContent = `No ${VIEWS[view()].label === 'Consults' ? 'consult' : VIEWS[view()].label} beds in this document.`;
@@ -1456,6 +1457,23 @@ $('ovDate').onchange = () => {
 $('ovD').onclick = () => setOverride(currentShift().date, 'D');
 $('ovN').onclick = () => setOverride(currentShift().date, 'N');
 $('ovReset').onclick = () => { override = null; editing = null; $('overridePanel').hidden = true; renderBed(); };
+
+// ---------- candy ----------
+// A little reward: one candy for each bed marked seen and one for each note signed (live
+// phone marks, all beds), towards a goal of 16 a shift. Counts past 16 keep going.
+const CANDY_GOAL = 16;
+function renderCandy() {
+  const beds = S.scan.beds.map((b) => b.bed);
+  const seen = beds.filter(isSeen).length;
+  const signed = beds.filter((b) => noteStatus(b) === 'signed').length;
+  const n = seen + signed;
+  $('candy').classList.toggle('full', n >= CANDY_GOAL);
+  $('candy').setAttribute('aria-valuenow', String(Math.min(n, CANDY_GOAL)));
+  $('candyFill').style.width = `${Math.min(100, (n / CANDY_GOAL) * 100)}%`;
+  $('candyText').textContent = n >= CANDY_GOAL
+    ? `🍬 ${n}/${CANDY_GOAL} 🎉 Goal reached (${seen} seen, ${signed} signed)`
+    : `🍬 ${n}/${CANDY_GOAL} (${seen} seen, ${signed} signed)`;
+}
 
 // ---------- unsaved changes ----------
 // The home screen says how long changes have gone unsaved, with Save (OneDrive) or Export

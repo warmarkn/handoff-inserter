@@ -633,6 +633,21 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   await sp.$eval('#unsavedSave', (e) => e.click());
   await sp.waitForSelector('#review:not([hidden])');
   check(true, 'unsaved bar opens the review');
+
+  // Candy: one per bed seen, one per note signed, out of 16.
+  await sp.$eval('#reviewBack', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  check((await sp.$eval('#candyText', (e) => e.textContent)).startsWith('🍬 0/16'), 'candy starts at 0/16');
+  await spBed(41);
+  await sp.$eval('#seenToggle', (e) => e.click());
+  await spBack();
+  const spHold = async (n) => sp.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await spHold(41);
+  await sp.waitForSelector('#bedMenu:not([hidden])');
+  await sp.$eval('#menuSigned', (e) => e.click());
+  await sp.waitForSelector('#home:not([hidden])');
+  check(await sp.$eval('#candyText', (e) => e.textContent) === '🍬 2/16 (1 seen, 1 signed)', 'seen and signed earn 2 candies');
+  check(await sp.$eval('#candyFill', (e) => e.style.width) === '12.5%', 'candy bar fills 2/16');
   await ctx2.close();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);

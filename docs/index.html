@@ -280,6 +280,12 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 .remIos { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
 .bed .remmark { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font-size: 11px; }
 .bed .remmark.due { filter: drop-shadow(0 0 2px var(--override)); }
+/* candy progress: 1 per bed seen, 1 per note signed, goal 16 */
+.candy { margin-bottom: 12px; }
+.candyHead { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.candyTrack { height: 14px; border-radius: 7px; background: var(--card); border: 1px solid var(--line, #d0d5dd); overflow: hidden; }
+.candyFill { height: 100%; width: 0; background: linear-gradient(90deg, #f472b6, #a78bfa, #60a5fa); transition: width .3s; }
+.candy.full .candyFill { background: linear-gradient(90deg, #f59e0b, #f472b6); }
 </style>
 </head>
 <body>
@@ -319,6 +325,10 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
     </div>
     <div class="seg view-seg" role="group" aria-label="Which beds">
       <button id="view-side1"></button><button id="view-side2"></button><button id="view-consults"></button><button id="view-nights"></button>
+    </div>
+    <div class="candy" id="candy" role="progressbar" aria-valuemin="0" aria-valuemax="16">
+      <div class="candyHead"><span id="candyText"></span></div>
+      <div class="candyTrack"><div class="candyFill" id="candyFill"></div></div>
     </div>
     <div class="summary" id="summary"></div>
     <p class="note" id="viewEmpty" hidden></p>
@@ -1852,6 +1862,7 @@ function renderHome() {
   renderShiftAsk();
   renderUnsaved();
   renderDue();
+  renderCandy();
   const beds = viewBeds();
   $('viewEmpty').hidden = beds.length + openBeds().filter(inView).length > 0;
   $('viewEmpty').textContent = `No ${VIEWS[view()].label === 'Consults' ? 'consult' : VIEWS[view()].label} beds in this document.`;
@@ -2813,6 +2824,23 @@ $('ovDate').onchange = () => {
 $('ovD').onclick = () => setOverride(currentShift().date, 'D');
 $('ovN').onclick = () => setOverride(currentShift().date, 'N');
 $('ovReset').onclick = () => { override = null; editing = null; $('overridePanel').hidden = true; renderBed(); };
+
+// ---------- candy ----------
+// A little reward: one candy for each bed marked seen and one for each note signed (live
+// phone marks, all beds), towards a goal of 16 a shift. Counts past 16 keep going.
+const CANDY_GOAL = 16;
+function renderCandy() {
+  const beds = S.scan.beds.map((b) => b.bed);
+  const seen = beds.filter(isSeen).length;
+  const signed = beds.filter((b) => noteStatus(b) === 'signed').length;
+  const n = seen + signed;
+  $('candy').classList.toggle('full', n >= CANDY_GOAL);
+  $('candy').setAttribute('aria-valuenow', String(Math.min(n, CANDY_GOAL)));
+  $('candyFill').style.width = `${Math.min(100, (n / CANDY_GOAL) * 100)}%`;
+  $('candyText').textContent = n >= CANDY_GOAL
+    ? `🍬 ${n}/${CANDY_GOAL} 🎉 Goal reached (${seen} seen, ${signed} signed)`
+    : `🍬 ${n}/${CANDY_GOAL} (${seen} seen, ${signed} signed)`;
+}
 
 // ---------- unsaved changes ----------
 // The home screen says how long changes have gone unsaved, with Save (OneDrive) or Export

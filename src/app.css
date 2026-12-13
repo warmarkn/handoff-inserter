@@ -265,3 +265,9 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 .remIos { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
 .bed .remmark { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font-size: 11px; }
 .bed .remmark.due { filter: drop-shadow(0 0 2px var(--override)); }
+/* candy progress: 1 per bed seen, 1 per note signed, goal 16 */
+.candy { margin-bottom: 12px; }
+.candyHead { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.candyTrack { height: 14px; border-radius: 7px; background: var(--card); border: 1px solid var(--line, #d0d5dd); overflow: hidden; }
+.candyFill { height: 100%; width: 0; background: linear-gradient(90deg, #f472b6, #a78bfa, #60a5fa); transition: width .3s; }
+.candy.full .candyFill { background: linear-gradient(90deg, #f59e0b, #f472b6); }
