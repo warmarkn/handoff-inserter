@@ -475,11 +475,11 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
   </div>
   <div id="odSetupPanel" hidden>
     <div class="card note">
-      Handoff signs in with a Microsoft app registration of your own. Make one once (steps in the README) with this redirect URI, type <b>Single-page application</b>:
+      Handoff signs in with its own Microsoft app, so there is nothing to set up: tap <b>Save and continue</b> and sign in with your work or school account. Your organisation may need an admin to approve access to your files the first time.
+      <p>Only to use a different app registration, paste its <b>Application (client) ID</b> below. It needs this redirect URI, type <b>Single-page application</b>:</p>
       <p><code id="odRedirect" style="user-select:all; word-break:break-all"></code></p>
-      Then paste its <b>Application (client) ID</b> here.
     </div>
-    <input id="odClientId" placeholder="Application (client) ID" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
+    <input id="odClientId" placeholder="Built-in Handoff app" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
     <button id="odSetupSave" class="big primary" style="margin-top:10px">Save and continue</button>
     <button id="odSignOut" class="big" hidden>Sign out of Microsoft</button>
   </div>
@@ -1150,16 +1150,24 @@ function payloadProblem(t) {
 return { DOCX_MIME, BED_MIN, BED_MAX, NO_BED, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload };
 })();
 const OD = (() => {
-const { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace } = (() => {
+const { DEFAULT_CLIENT_ID, DEFAULT_REDIRECT, redirectUri, clientId, customClientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace } = (() => {
 // OneDrive through Microsoft Graph: sign-in (OAuth 2 authorization code + PKCE, redirect flow,
 // no library), browse folders, download a .docx, and replace it in place.
-// The app ID comes from the user's own Microsoft app registration, entered once in the app.
+// Signs in with Handoff's own Microsoft app registration (work or school accounts in any
+// organisation); OneDrive setup can still override the app ID.
 // Nothing here runs until the user taps a OneDrive button.
 
-const AUTH = 'https://login.microsoftonline.com/common/oauth2/v2.0';
+// App registration "Handoff": multi-tenant (AzureADMultipleOrgs), SPA redirect DEFAULT_REDIRECT,
+// delegated Graph Files.ReadWrite and User.Read.
+const DEFAULT_CLIENT_ID = 'f0a3db64-fae5-4c57-a52f-ae7377c319bd';
+const DEFAULT_REDIRECT = 'https://warmarkn.github.io/handoff-inserter/';
+// Work and school accounts only, matching the registration's sign-in audience.
+const AUTH = 'https://login.microsoftonline.com/organizations/oauth2/v2.0';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
-const SCOPES = 'Files.ReadWrite offline_access openid profile';
-const K_CFG = 'handoff.od.cfg', K_TOK = 'handoff.od.tok', K_AUTH = 'handoff.od.auth', K_FILE = 'handoff.od.file';
+const SCOPES = 'Files.ReadWrite User.Read offline_access openid profile';
+// cfg2: app IDs saved before the built-in registration are dropped, with their sign-in.
+const K_CFG = 'handoff.od.cfg2', K_TOK = 'handoff.od.tok', K_AUTH = 'handoff.od.auth', K_FILE = 'handoff.od.file';
+const K_OLD_CFG = 'handoff.od.cfg';
 
 const ls = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -1167,9 +1175,20 @@ const ls = {
   del: (k) => localStorage.removeItem(k),
 };
 
-const redirectUri = (loc = location) => loc.origin + loc.pathname;
-const clientId = () => (ls.get(K_CFG) || {}).clientId || '';
-const setClientId = (id) => ls.set(K_CFG, { clientId: String(id).trim() });
+try {
+  if (localStorage.getItem(K_OLD_CFG) !== null) { ls.del(K_OLD_CFG); ls.del(K_TOK); }
+} catch { /* no storage: nothing to migrate */ }
+
+// Must match a redirect URI on the app registration exactly, so /index.html is dropped.
+const redirectUri = (loc = location) => loc.origin + loc.pathname.replace(/index\.html$/, '');
+const clientId = () => (ls.get(K_CFG) || {}).clientId || DEFAULT_CLIENT_ID;
+const customClientId = () => clientId() !== DEFAULT_CLIENT_ID;
+// An empty ID goes back to the built-in app. A change of app signs out of the old one.
+function setClientId(id) {
+  const next = String(id).trim() || DEFAULT_CLIENT_ID;
+  if (next !== clientId()) ls.del(K_TOK);
+  if (next === DEFAULT_CLIENT_ID) ls.del(K_CFG); else ls.set(K_CFG, { clientId: next });
+}
 const lastFile = () => ls.get(K_FILE);
 const rememberFile = (f) => ls.set(K_FILE, f);
 const signedIn = () => !!ls.get(K_TOK);
@@ -1364,7 +1383,7 @@ async function replace(f, blob) {
   return { info: { driveId: f.driveId, id: j.id, name: j.name, cTag: j.cTag, eTag: j.eTag, modified: j.lastModifiedDateTime } };
 }
 
-return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace };
+return { DEFAULT_CLIENT_ID, DEFAULT_REDIRECT, redirectUri, clientId, customClientId, setClientId, lastFile, rememberFile, signedIn, signOut, randomString, pkceChallenge, authorizeUrl, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, saveCopy, download, replace };
 })();
 return { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace, saveCopy };
 })();
@@ -2622,7 +2641,7 @@ function openOdSetup(action = null) {
   $('odBrowser').hidden = true;
   $('odSetupPanel').hidden = false;
   $('odTitle').textContent = 'OneDrive setup';
-  $('odClientId').value = OD.clientId();
+  $('odClientId').value = OD.customClientId() ? OD.clientId() : '';
   $('odRedirect').textContent = OD.redirectUri();
   $('odSignOut').hidden = !OD.signedIn();
 }
@@ -2646,7 +2665,7 @@ $('odBack').onclick = () => {
 };
 $('odSetupSave').onclick = () => run(async () => {
   const id = $('odClientId').value.trim();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('That is not an app ID. Copy the "Application (client) ID" from the app registration.');
+  if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('That is not an app ID. Copy the "Application (client) ID" from the app registration.');
   OD.setClientId(id);
   const action = odSetupAction || 'browse';
   odSetupAction = null;
