@@ -46,6 +46,41 @@ test('beds 32, 33, 35, 49, 51, 55, 65, 67, 69 and 71 do not exist on the unit, s
   assert.deepEqual(scan.missing, [44]);
 });
 
+// Puts `prefix` in front of the first text of a paragraph, as when someone types it in Word.
+function prefixPara(p, prefix) {
+  const t = p.getElementsByTagNameNS(W, 't')[0];
+  t.textContent = prefix + t.textContent;
+}
+
+test('a bed line with a word typed before the number ("NEW 45") is still found', async () => {
+  const { doc } = await load();
+  let scan = detectBeds(doc);
+  prefixPara(scan.beds.find((b) => b.bed === 45).para, 'NEW ');
+  prefixPara(scan.beds.find((b) => b.bed === 50).para, '*NEW* ');
+  prefixPara(scan.beds.find((b) => b.bed === 61).para, 'New admit: ');
+  prefixPara(scan.beds.find((b) => b.bed === 31).para, 'NEW');
+  scan = detectBeds(doc);
+  assert.deepEqual(scan.missing, [44]);
+  assert.match(paraText(scan.beds.find((b) => b.bed === 45).para), /^NEW 45 /);
+  assert.match(paraText(scan.beds.find((b) => b.bed === 50).para), /^\*NEW\* 50 /);
+  assert.match(paraText(scan.beds.find((b) => b.bed === 61).para), /^New admit: 61 /);
+  assert.match(paraText(scan.beds.find((b) => b.bed === 31).para), /^NEW31 /);
+  // Blocks still end at the next bed line, so lines go to the right patient.
+  assert.equal(scan.beds.find((b) => b.bed === 45).end, scan.beds.find((b) => b.bed === 46).index);
+});
+
+test('note lines like "BP 40 ..." or "Hgb 44 ..." are never read as bed lines', async () => {
+  const { doc } = await load();
+  const scan0 = detectBeds(doc);
+  prefixPara(blockLines(scan0, 39)[0].para, 'BP 40 ');
+  // Bed 44 has no line in the fixture; a lab value in bed 43's notes must not become it.
+  prefixPara(blockLines(scan0, 43)[0].para, 'Hgb 44 ');
+  const scan = detectBeds(doc);
+  assert.match(paraText(scan.beds.find((b) => b.bed === 40).para), /^40 \w+, Test/);
+  assert.deepEqual(scan.beds.map((b) => b.bed), scan0.beds.map((b) => b.bed));
+  assert.deepEqual(scan.missing, [44]);
+});
+
 test('anchor skips trailing blanks; falls back to bed line when no body', async () => {
   const { doc } = await load();
   const scan = detectBeds(doc);

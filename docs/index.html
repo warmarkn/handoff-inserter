@@ -630,6 +630,10 @@ const BED_MAX = 72;
 // Numbers in the range that are not real beds on the unit, so never reported missing.
 const NO_BED = new Set([32, 33, 35, 49, 51, 55, 65, 67, 69, 71]);
 const BED_RE = /^\s*(\d{1,3})\s/;
+// A bed line someone has tagged in Word, such as "NEW 45 Smith", "*NEW* 45" or
+// "New admit: 45". Up to three short words with no digits before the number, on a
+// line styled like the other bed lines.
+const PREFIXED_BED_RE = /^\s*((?:[^\d\s]+\s*){1,3}?)(\d{1,3})\s/;
 
 const isW = (n, local) => n.nodeType === 1 && n.namespaceURI === W && n.localName === local;
 const isFallback = (n) => n.nodeType === 1 && n.namespaceURI === MC && n.localName === 'Fallback';
@@ -698,28 +702,45 @@ function firstTextRun(p) {
 }
 
 // Bed starts are paragraphs beginning with 31-72 (or a number in `extra`, beds the user
-// added outside the usual range) + whitespace, strictly ascending.
+// added outside the usual range) + whitespace, strictly ascending. A few words before
+// the number ("NEW 45") are allowed when the bed has no plain line.
 // Stray matches ("40 mg" inside bed 35) are dropped by keeping the longest
 // strictly increasing subsequence; ties prefer the majority bed formatting.
 function detectBeds(doc, extra = new Set()) {
   const paras = collectParagraphs(doc);
   const texts = paras.map(paraText);
-  const cands = [];
+  let cands = [];
+  const isBed = (n) => (n >= BED_MIN && n <= BED_MAX) || extra.has(n);
   texts.forEach((t, i) => {
     const m = BED_RE.exec(t);
     if (!m) return;
     const bed = Number(m[1]);
-    if ((bed >= BED_MIN && bed <= BED_MAX) || extra.has(bed)) cands.push({ bed, index: i, sig: signature(paras[i]) });
+    if (isBed(bed)) cands.push({ bed, index: i, sig: signature(paras[i]) });
+  });
+  // A prefixed line only counts for a bed with no plain line, so "BP 40 ..." in a note
+  // cannot take over bed 40, and never for a number that is not a bed on the unit.
+  const plain = new Set(cands.map((c) => c.bed));
+  texts.forEach((t, i) => {
+    if (BED_RE.test(t)) return;
+    const m = PREFIXED_BED_RE.exec(t);
+    if (!m || m[1].trim().length > 20 || !/[A-Za-z]/.test(m[1])) return;
+    const bed = Number(m[2]);
+    if (!isBed(bed) || plain.has(bed) || (NO_BED.has(bed) && !extra.has(bed))) return;
+    cands.push({ bed, index: i, sig: signature(paras[i]), prefixed: true });
   });
 
   const counts = {};
-  for (const c of cands) counts[c.sig] = (counts[c.sig] || 0) + 1;
+  for (const c of cands) if (!c.prefixed) counts[c.sig] = (counts[c.sig] || 0) + 1;
   const major = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+  // A prefixed line must also look like the other bed lines (same style and bold; size
+  // varies, e.g. in tables), so "Hgb 44 ..." in a note is not read as a missing bed 44.
+  const look = (sig) => sig.split('|').slice(0, 2).join('|');
+  cands = cands.filter((c) => !c.prefixed || look(c.sig) === look(major)).sort((a, b) => a.index - b.index);
 
   // Weighted LIS: length dominates, signature match breaks ties.
   const score = [], prev = [];
   cands.forEach((c, i) => {
-    const w = 1000 + (c.sig === major ? 1 : 0);
+    const w = (c.prefixed ? 998 : 1000) + (c.sig === major ? 1 : 0);
     score[i] = w; prev[i] = -1;
     for (let j = 0; j < i; j++) {
       if (cands[j].bed < c.bed && score[j] + w > score[i]) { score[i] = score[j] + w; prev[i] = j; }
