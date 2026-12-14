@@ -1255,7 +1255,7 @@ function openOdSetup(action = null) {
   $('odBrowser').hidden = true;
   $('odSetupPanel').hidden = false;
   $('odTitle').textContent = 'OneDrive setup';
-  $('odClientId').value = OD.clientId();
+  $('odClientId').value = OD.customClientId() ? OD.clientId() : '';
   $('odRedirect').textContent = OD.redirectUri();
   $('odSignOut').hidden = !OD.signedIn();
 }
@@ -1279,7 +1279,7 @@ $('odBack').onclick = () => {
 };
 $('odSetupSave').onclick = () => run(async () => {
   const id = $('odClientId').value.trim();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('That is not an app ID. Copy the "Application (client) ID" from the app registration.');
+  if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('That is not an app ID. Copy the "Application (client) ID" from the app registration.');
   OD.setClientId(id);
   const action = odSetupAction || 'browse';
   odSetupAction = null;

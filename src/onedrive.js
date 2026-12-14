@@ -1,12 +1,20 @@
 // OneDrive through Microsoft Graph: sign-in (OAuth 2 authorization code + PKCE, redirect flow,
 // no library), browse folders, download a .docx, and replace it in place.
-// The app ID comes from the user's own Microsoft app registration, entered once in the app.
+// Signs in with Handoff's own Microsoft app registration (work or school accounts in any
+// organisation); OneDrive setup can still override the app ID.
 // Nothing here runs until the user taps a OneDrive button.
 
-const AUTH = 'https://login.microsoftonline.com/common/oauth2/v2.0';
+// App registration "Handoff": multi-tenant (AzureADMultipleOrgs), SPA redirect DEFAULT_REDIRECT,
+// delegated Graph Files.ReadWrite and User.Read.
+export const DEFAULT_CLIENT_ID = 'f0a3db64-fae5-4c57-a52f-ae7377c319bd';
+export const DEFAULT_REDIRECT = 'https://warmarkn.github.io/handoff-inserter/';
+// Work and school accounts only, matching the registration's sign-in audience.
+const AUTH = 'https://login.microsoftonline.com/organizations/oauth2/v2.0';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
-const SCOPES = 'Files.ReadWrite offline_access openid profile';
-const K_CFG = 'handoff.od.cfg', K_TOK = 'handoff.od.tok', K_AUTH = 'handoff.od.auth', K_FILE = 'handoff.od.file';
+const SCOPES = 'Files.ReadWrite User.Read offline_access openid profile';
+// cfg2: app IDs saved before the built-in registration are dropped, with their sign-in.
+const K_CFG = 'handoff.od.cfg2', K_TOK = 'handoff.od.tok', K_AUTH = 'handoff.od.auth', K_FILE = 'handoff.od.file';
+const K_OLD_CFG = 'handoff.od.cfg';
 
 const ls = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -14,9 +22,20 @@ const ls = {
   del: (k) => localStorage.removeItem(k),
 };
 
-export const redirectUri = (loc = location) => loc.origin + loc.pathname;
-export const clientId = () => (ls.get(K_CFG) || {}).clientId || '';
-export const setClientId = (id) => ls.set(K_CFG, { clientId: String(id).trim() });
+try {
+  if (localStorage.getItem(K_OLD_CFG) !== null) { ls.del(K_OLD_CFG); ls.del(K_TOK); }
+} catch { /* no storage: nothing to migrate */ }
+
+// Must match a redirect URI on the app registration exactly, so /index.html is dropped.
+export const redirectUri = (loc = location) => loc.origin + loc.pathname.replace(/index\.html$/, '');
+export const clientId = () => (ls.get(K_CFG) || {}).clientId || DEFAULT_CLIENT_ID;
+export const customClientId = () => clientId() !== DEFAULT_CLIENT_ID;
+// An empty ID goes back to the built-in app. A change of app signs out of the old one.
+export function setClientId(id) {
+  const next = String(id).trim() || DEFAULT_CLIENT_ID;
+  if (next !== clientId()) ls.del(K_TOK);
+  if (next === DEFAULT_CLIENT_ID) ls.del(K_CFG); else ls.set(K_CFG, { clientId: next });
+}
 export const lastFile = () => ls.get(K_FILE);
 export const rememberFile = (f) => ls.set(K_FILE, f);
 export const signedIn = () => !!ls.get(K_TOK);

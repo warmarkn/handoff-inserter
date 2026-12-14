@@ -5,7 +5,7 @@ An offline iPhone web app that adds dated entries (`10/16D Extubated, tolerating
 Everything runs on the phone. The only network calls are to Microsoft, and only when you use **Open from OneDrive**: sign-in (login.microsoftonline.com) and Microsoft Graph to read and replace your own OneDrive file. The CSP allows Microsoft's hosts and nothing else. No analytics, no LLM, and the page itself holds no patient data. Without OneDrive the app works fully offline as before.
 
 ## Daily use
-1. **Keep the handoff in OneDrive.** Set up **OneDrive** (below) once. Without it, set up the Send to Handoff shortcut instead.
+1. **Keep the handoff in OneDrive.** Sign in to **OneDrive** (below) once. Without it, set up the Send to Handoff shortcut instead.
 2. **Get the document into Handoff**:
    - **Open from OneDrive** (best): the first time, sign in and pick the folder and the handoff; after that the button opens the same file in one tap. **Choose another OneDrive file** changes it.
    - From **Word**: tap Share → **Send a Copy** → **Send to Handoff**. Then open **Handoff** and tap **Paste from Word** (and **Paste** when iOS asks).
@@ -40,17 +40,13 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
 7. **Open the document and check it** before relying on it. Then tap **Clear all**. It asks first while the session has changes, because an export only opens the share sheet and can't tell whether the file was saved.
 
 ## OneDrive (set up once)
-Handoff signs in to Microsoft with an app registration of your own. It's free and takes a few minutes on a computer.
-1. Open Handoff on the phone, tap **OneDrive setup** and note the **redirect URI** it shows (the app's own address, for example `https://warmarkn.github.io/handoff-inserter/`).
-2. On a computer, go to [entra.microsoft.com](https://entra.microsoft.com) → **App registrations** → **New registration**, signed in with the Microsoft account that has the handoff.
-   - Name: `Handoff`.
-   - Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
-   - Redirect URI: platform **Single-page application (SPA)**, and the address from step 1, exactly.
-3. Tap **Register**, then copy the **Application (client) ID**.
-4. Under **API permissions**, check that Microsoft Graph **User.Read** is there, then **Add a permission** → Microsoft Graph → Delegated → **Files.ReadWrite**.
-5. In Handoff: **OneDrive setup** → paste the ID → **Save and continue**. Sign in and accept. Pick the folder and the handoff.
+Handoff signs in with its own Microsoft app registration, so there is no app to register. Tap **Open from OneDrive**, sign in with your **work or school** account (personal Microsoft accounts are not accepted), accept, then pick the folder and the handoff.
 
-If the handoff is in a hospital or work OneDrive, the organisation may not let you register apps or may require an admin to approve Files.ReadWrite; Microsoft's sign-in says so if that's the case. Then ask IT, or register the app in a tenant that's allowed and have IT approve it. **Sign out of Microsoft** (in OneDrive setup) removes the sign-in from the phone.
+The registration is multi-tenant (any organisation's work or school accounts), signs in through `login.microsoftonline.com/organizations`, has the single-page-app redirect URI `https://warmarkn.github.io/handoff-inserter/` and asks for the delegated Microsoft Graph permissions **Files.ReadWrite** and **User.Read**. The app ID is `f0a3db64-fae5-4c57-a52f-ae7377c319bd`.
+
+A hospital or university may require an admin to approve **Files.ReadWrite** for an outside app before anyone can use it (USF may); Microsoft's sign-in says "Need admin approval" if so. Then ask IT to grant admin consent for the Handoff app. **Sign out of Microsoft** (in OneDrive setup) removes the sign-in from the phone.
+
+To use a different app registration instead, register a single-page app with the redirect URI shown in **OneDrive setup** and the two permissions above, then paste its **Application (client) ID** there. Clearing the box goes back to the built-in app.
 
 ## iOS Shortcuts (set up once)
 A web app on iPhone can't appear in Word's share sheet, so a shortcut made in the **Shortcuts** app brings the document over. (Saving goes through Word, above. The Shortcuts app can't write into OneDrive folders, so a save shortcut only works if the handoff is in iCloud Drive.)

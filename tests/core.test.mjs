@@ -486,3 +486,16 @@ assert not any('bed 60' in x for x in t)
 print('ok')`;
   assert.equal(execFileSync(PY, ['-c', py, fileURLToPath(f)]).toString().trim(), 'ok');
 });
+
+test('OneDrive sign-in uses the built-in app and the exact registered redirect URI', async () => {
+  const OD = await import('../src/onedrive.js');
+  assert.equal(OD.DEFAULT_CLIENT_ID, 'f0a3db64-fae5-4c57-a52f-ae7377c319bd');
+  const pages = { origin: 'https://warmarkn.github.io', pathname: '/handoff-inserter/' };
+  assert.equal(OD.redirectUri(pages), OD.DEFAULT_REDIRECT);
+  assert.equal(OD.redirectUri({ ...pages, pathname: '/handoff-inserter/index.html' }), OD.DEFAULT_REDIRECT);
+  const url = new URL(OD.authorizeUrl({ client: OD.DEFAULT_CLIENT_ID, redirect: OD.DEFAULT_REDIRECT, state: 's', challenge: 'c' }));
+  assert.equal(url.origin + url.pathname, 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize');
+  assert.equal(url.searchParams.get('redirect_uri'), 'https://warmarkn.github.io/handoff-inserter/');
+  assert.match(url.searchParams.get('scope'), /Files\.ReadWrite/);
+  assert.match(url.searchParams.get('scope'), /User\.Read/);
+});

@@ -202,11 +202,11 @@
   </div>
   <div id="odSetupPanel" hidden>
     <div class="card note">
-      Handoff signs in with a Microsoft app registration of your own. Make one once (steps in the README) with this redirect URI, type <b>Single-page application</b>:
+      Handoff signs in with its own Microsoft app, so there is nothing to set up: tap <b>Save and continue</b> and sign in with your work or school account. Your organisation may need an admin to approve access to your files the first time.
+      <p>Only to use a different app registration, paste its <b>Application (client) ID</b> below. It needs this redirect URI, type <b>Single-page application</b>:</p>
       <p><code id="odRedirect" style="user-select:all; word-break:break-all"></code></p>
-      Then paste its <b>Application (client) ID</b> here.
     </div>
-    <input id="odClientId" placeholder="Application (client) ID" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
+    <input id="odClientId" placeholder="Built-in Handoff app" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Microsoft app ID">
     <button id="odSetupSave" class="big primary" style="margin-top:10px">Save and continue</button>
     <button id="odSignOut" class="big" hidden>Sign out of Microsoft</button>
   </div>
