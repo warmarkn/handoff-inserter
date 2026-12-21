@@ -13,14 +13,18 @@ function inlineModule(src) {
   const body = src
     .replace(IMPORT_RE, '')
     .replace(/^export \{([^}]+)\};?$/gm, (_, list) => { names.push(...list.split(',').map((s) => s.trim())); return ''; })
-    .replace(/^export (async function|function|const|let) (\w+)/gm, (_, kw, name) => { names.push(name); return `${kw} ${name}`; });
+    .replace(/^export (async function|function|const|let|class) (\w+)/gm, (_, kw, name) => { names.push(name); return `${kw} ${name}`; });
   return `const { ${names.join(', ')} } = (() => {\n${body}\nreturn { ${names.join(', ')} };\n})();`;
 }
 
-const [jszip, tag, core, od, app, css, html, sw] = await Promise.all([
+const [jszip, qrgen, jsqr, tag, core, sync, od, app, css, html, sw] = await Promise.all([
   read('node_modules/jszip/dist/jszip.min.js'),
+  // QR codes: qrcode-generator (MIT) draws them, jsQR (Apache-2.0) reads them from the camera.
+  read('node_modules/qrcode-generator/dist/qrcode.js'),
+  read('node_modules/jsqr/dist/jsQR.js'),
   read('src/tag.js'),
   read('src/core.js'),
+  read('src/sync.js'),
   read('src/onedrive.js'),
   read('src/app.js'),
   read('src/app.css'),
@@ -30,9 +34,12 @@ const [jszip, tag, core, od, app, css, html, sw] = await Promise.all([
 
 const js = [
   jszip,
+  qrgen,
+  jsqr,
   '"use strict";',
   inlineModule(tag),
   inlineModule(core),
+  `const SYNC = (() => {\n${inlineModule(sync)}\nreturn { b45encode, b45decode, makeFrames, FrameCollector, randomCode, showCode, normalizeCode, codeOk, seal, open, WrongCode, SYNC_KEYS, changedEntries, mergeData, stampKey, pruneStamps };\n})();`,
   `const OD = (() => {\n${inlineModule(od)}\nreturn { redirectUri, clientId, setClientId, lastFile, rememberFile, signedIn, signOut, signIn, completeSignIn, isNeedSignIn, listFolder, fileInfo, download, replace, saveCopy };\n})();`,
   `(() => {\n${app.replace(IMPORT_RE, '')}\n})();`,
 ].join('\n');

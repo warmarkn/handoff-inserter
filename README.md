@@ -47,6 +47,19 @@ Everything runs on the phone. The only network calls are to Microsoft, and only 
    - Don't use **Save to Files**: iOS never replaces there, it saves a second file named `... 2.docx`. Just opening the export in Word without Save a Copy also leaves a separate copy.
 7. **Open the document and check it** before relying on it. Then tap **Clear all**. It asks first while the session has changes, because an export only opens the share sheet and can't tell whether the file was saved.
 
+## Sync with phone or laptop (QR codes)
+Moves your work between the phone and a laptop (or another phone) with no internet and no server: one device shows QR codes, the other reads them with its camera.
+1. Open the **same handoff** on both devices (OneDrive, Files or Paste from Word).
+2. On the device that has the work, tap **Sync with phone or laptop** (bottom of the home screen) → **Send from this device**. It shows a code like `KH8R-ZS6A` and a QR code; with more data, several QR codes play in a loop.
+3. On the other device tap **Sync with phone or laptop** → **Receive on this device**, allow the camera, and hold it 20–40 cm from the first screen (brightness up) until it says all codes are read. **Pause** and **Next code ›** on the sender step through them by hand if one is slow to read.
+4. Type the code shown on the sender and tap **Merge into this device**.
+
+What goes across: your document changes this session (notes, edits, deletions, admits, discharges, moves, summary edits) and the phone-only data: seen, pended and signed marks, empty beds, checklist ticks and items, exam and drains (with exam history), admit day, team, acuity, tasks, reminders, rounding order, quick phrases, extra bed numbers and unsent drafts. Device settings (side, sort, folded checklist) stay on each device.
+
+How it merges: document changes go on top of the receiver's own, as Refresh from Word does. Changes the receiver already has are skipped, so syncing twice adds nothing twice; changes that no longer fit (another patient in that bed, an edited line that changed) are listed to redo. Undo takes merged changes back one at a time. For phone-only data each bed (and each reminder) is merged on its own and the device that changed it last wins, so clearing a mark on one device clears it on the other. Each change is timed by the device's clock.
+
+Privacy: the QR codes hold patient information (the same as the handoff), so they are encrypted (AES-256-GCM, key from PBKDF2-SHA-512 with 210,000 rounds) with the random 8-character code shown on the sender. The code is never in the QR codes, so a photo of the screen is useless without it. Nothing is uploaded, and there is deliberately no copy-as-text fallback, since that would send patient information off the device.
+
 ## OneDrive (set up once)
 Handoff signs in with its own Microsoft app registration, so there is no app to register. Tap **Open from OneDrive**, sign in with your **work or school** account (personal Microsoft accounts are not accepted), accept, then pick the folder and the handoff.
 
@@ -107,6 +120,7 @@ To backfill, tap **Change** next to the tag. The override stays on (shown in ora
 npm install
 npm test          # unit tests: detection, insertion, tags, python-docx round trip
 CHROME_PATH=... npm run e2e   # headless Chrome (iPhone emulation) full flow against docs/
+CHROME_PATH=... npm run e2e:sync   # QR sync: phone shows codes, a laptop reads them through a fake camera (needs Pillow)
 npm run build     # src/* + JSZip -> docs/index.html, stamps docs/sw.js version
 npm run fixture   # regenerate fixtures/synthetic-handoff.docx (fake data)
 python3 tools/make_icons.py
@@ -114,6 +128,7 @@ python3 tools/make_icons.py
 - `src/core.js`: finds beds (31–72, longest ascending run, so a stray "40 mg" is ignored), inserts entries that copy the paragraph and run formatting, and replaces or deletes a paragraph with exact undo.
 - `src/tag.js`: shift tag logic.
 - `src/app.js`: UI, IndexedDB resume, export.
+- `src/sync.js`: QR sync: base45 framing, encryption, and the per-bed merge of phone-only data. QR codes are drawn with qrcode-generator (MIT) and read with jsQR (Apache-2.0), or the browser's BarcodeDetector where it has one; both are inlined by the build.
 - `src/onedrive.js`: Microsoft sign-in (authorization code + PKCE, redirect flow, no library) and the Graph calls: list folders, download, replace with an If-Match check, save a copy when locked.
 - `docs/` is the deployable site and is what GitHub Pages serves. Run `npm run build` before committing. The service worker version changes automatically, so phones pick up the new build on their next launch or the one after.
 
