@@ -199,7 +199,11 @@
       <div class="editRow"><button id="examSave" class="primary">Save</button><button id="examCancel">Cancel</button></div>
     </div>
     <button class="link small" id="examToNote" hidden>Add exam to note</button>
-    <p class="note examFoot">Kept on this phone for this patient, never written into the document unless you add it to a note.</p>
+    <details class="examHist" id="examHist" hidden>
+      <summary class="link small" id="examHistCount">Earlier exams</summary>
+      <ol id="examHistList"></ol>
+    </details>
+    <p class="note examFoot">Kept on this phone for this patient until a new admit, never written into the document unless you add it to a note. Each shift's last exam is kept as history; a second save in the same shift replaces that shift's exam.</p>
   </div>
 
   <div class="card" id="remCard">

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeTag, formatTag, fromISODate, toISODate, liveMarkTags } from '../src/tag.js';
+import { makeTag, formatTag, fromISODate, toISODate, liveMarkTags, saveExam } from '../src/tag.js';
 
 const at = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi);
 
@@ -80,4 +80,20 @@ test('imagingLines picks CT / MRI / MRA sentences with the tag of their entry', 
     { tag: '12/19D', text: 'Plan repeat CTA tomorrow.' },
     { tag: '12/20N', text: 'Mra neck pending' },
   ]);
+});
+
+test('saveExam keeps one earlier exam per shift, newest first', () => {
+  let e = { ...saveExam(null, 'GCS 14', at(2026, 12, 19, 9)) };
+  assert.deepEqual(e.examHist, []);
+  e = { ...e, ...saveExam(e, 'GCS 14, drift L', at(2026, 12, 19, 15)) }; // same day shift: correction
+  assert.equal(e.exam, 'GCS 14, drift L');
+  assert.deepEqual(e.examHist, []);
+  e = { ...e, ...saveExam(e, 'GCS 15', at(2026, 12, 20, 2)) }; // night shift of 12/19
+  assert.deepEqual(e.examHist, [{ at: at(2026, 12, 19, 15).getTime(), exam: 'GCS 14, drift L' }]);
+  e = { ...e, ...saveExam(e, 'GCS 15, no drift', at(2026, 12, 20, 9)) };
+  assert.deepEqual(e.examHist.map((h) => h.exam), ['GCS 15', 'GCS 14, drift L']);
+  e = { ...e, ...saveExam(e, '', at(2026, 12, 21, 9)) }; // cleared next day: old one still kept
+  assert.equal(e.exam, '');
+  assert.equal(e.examAt, null);
+  assert.equal(e.examHist.length, 3);
 });
