@@ -123,9 +123,13 @@
       <div class="editRow"><button id="summarySave" class="primary">Save</button><button id="summaryCancel">Cancel</button></div>
     </div>
   </div>
-  <div class="card problemsCard" id="problemsCard" hidden>
-    <div class="label note">Problems</div>
+  <div class="card problemsCard" id="problemsCard">
+    <div class="checkHead"><span class="label note">Problems</span><button class="link small" id="probNew">Add problem</button></div>
     <ul class="problems" id="problems"></ul>
+    <div class="remAdd" id="probAddRow" hidden>
+      <input type="text" id="probText" placeholder="e.g. Hyponatremia" autocapitalize="sentences" aria-label="New problem">
+      <button id="probAdd">Add</button>
+    </div>
   </div>
   <div class="card imagingCard" id="imagingCard" hidden>
     <div class="label note">Imaging</div>
