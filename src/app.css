@@ -271,3 +271,37 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 .candyTrack { height: 14px; border-radius: 7px; background: var(--card); border: 1px solid var(--line, #d0d5dd); overflow: hidden; }
 .candyFill { height: 100%; width: 0; background: linear-gradient(90deg, #f472b6, #a78bfa, #60a5fa); transition: width .3s; }
 .candy.full .candyFill { background: linear-gradient(90deg, #f59e0b, #f472b6); }
+/* physical exam and drains (phone only, per patient) */
+:root { --drain: #7c3aed; }
+@media (prefers-color-scheme: dark) { :root { --drain: #b79cff; } }
+.drainRow { display: flex; gap: 8px; margin: 6px 0; }
+.drainRow button { flex: 1; font-size: 15px; }
+.drainRow button[aria-pressed=true] { color: var(--card); background: var(--drain); border-color: var(--drain); font-weight: 700; }
+#drainNote { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); margin-bottom: 6px; }
+.examHead { margin-top: 8px; }
+.examText { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.examText.none { color: var(--muted); }
+#examEditor textarea { min-height: 110px; margin-top: 6px; }
+#examEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#examEditor .editRow button { flex: 1; }
+.examFoot { margin: 8px 0 0; }
+.bed.drain { box-shadow: inset 4px 0 0 var(--drain); }
+.bed.drain.seen { box-shadow: inset 4px 0 0 var(--drain), inset 0 0 0 2px var(--seen); }
+/* The blue outline still shows seen when the drain tag takes the bottom row. */
+.bed .drainmark ~ .seenmark { display: none; }
+.bed .drainmark { position: absolute; left: 7px; bottom: 3px; font-size: 8px; font-weight: 800; line-height: 1.1; padding: 1px 2px; border-radius: 3px; color: var(--card); background: var(--drain); }
+.pill.drain { background: var(--card); color: var(--drain); box-shadow: inset 0 0 0 1.5px var(--drain); }
+/* problems: lines starting with // */
+.problems { margin: 6px 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
+.problems li { overflow-wrap: anywhere; }
+/* collapsible daily checklist */
+button.collapse { font-size: 13px; font-weight: 600; text-transform: inherit; color: var(--muted); padding: 6px 0; text-align: left; }
+button.collapse::before { content: '▸ '; }
+button.collapse[aria-expanded=true]::before { content: '▾ '; }
+/* admission day and downgrade team, beside the patient line */
+.bedRow { display: flex; align-items: flex-start; gap: 8px; }
+.bedRow .bedline { flex: 1; min-width: 0; margin-top: 0; }
+.bedMeta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+.metaBtn { position: relative; display: inline-block; font-size: 13px; font-weight: 600; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--accent); white-space: nowrap; }
+.metaBtn.unset { color: var(--muted); font-weight: 500; }
+.metaBtn input, .metaBtn select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; border: 0; padding: 0; margin: 0; }
