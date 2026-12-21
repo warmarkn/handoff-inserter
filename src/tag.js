@@ -98,3 +98,13 @@ export function imagingLines(lines) {
   }
   return out;
 }
+
+// Saving a new physical exam for a patient. The exam it replaces goes into the dated history
+// (newest first) unless it was saved in this same shift, when the new one is taken as a
+// correction and replaces it. Returns the fields to store with the patient.
+export const EXAM_HISTORY_MAX = 60;
+export function saveExam(e, exam, now = new Date()) {
+  const hist = [...((e && e.examHist) || [])];
+  if (e && e.exam && e.examAt && makeTag(new Date(e.examAt)) !== makeTag(now)) hist.unshift({ at: e.examAt, exam: e.exam });
+  return { exam, examAt: exam ? now.getTime() : null, examHist: hist.slice(0, EXAM_HISTORY_MAX) };
+}

@@ -73,7 +73,7 @@ try {
     // Enough exam text (made hard to compress) that it takes several QR codes.
     const exam = {}, stamps = { 'handoff.seen|41': now, 'handoff.seen|42': now };
     for (let b = 31; b <= 60; b++) {
-      exam[b] = { who: 'x', exam: Array.from({ length: 40 }, (_, i) => ((b * 7919 + i * 104729) % 9973).toString(36)).join(' '), examAt: now };
+      exam[b] = { who: 'x', exam: Array.from({ length: 40 }, (_, i) => ((b * 7919 + i * 104729) % 9973).toString(36)).join(' '), examAt: now, examHist: [{ at: now - 3600e3, exam: `earlier exam ${b}` }] };
       stamps[`handoff.exam|${b}`] = now;
     }
     localStorage.setItem('handoff.exam', JSON.stringify(exam));
@@ -157,7 +157,9 @@ try {
   check((await blockText(pb, 50)).includes('Laptop note stays.'), "laptop's own note is kept");
   const seen = await ls(pb, 'handoff.seen');
   check(seen[41] && !seen[42] && seen[45], `seen marks merged by newest change (${JSON.stringify(seen)})`);
-  check(Object.keys(await ls(pb, 'handoff.exam')).length === 30, 'exam data for 30 beds came across');
+  const ex = await ls(pb, 'handoff.exam');
+  check(Object.keys(ex).length === 30, 'exam data for 30 beds came across');
+  check(ex[31].examHist && ex[31].examHist[0].exam === 'earlier exam 31', 'exam history came across');
   check(await pb.evaluate(() => !document.getElementById('undo').disabled), 'merge can be undone');
 
   // Receiving the same codes again adds nothing twice.

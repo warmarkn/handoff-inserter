@@ -3,7 +3,7 @@ import {
   replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified, moveBed, unmoveBed,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
-import { shiftFor, formatTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines, imagingLines } from './tag.js';
+import { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines, imagingLines, saveExam } from './tag.js';
 import * as OD from './onedrive.js';
 import * as SYNC from './sync.js';
 /* global qrcode, jsQR */
@@ -1700,7 +1700,8 @@ setInterval(() => {
 }, 30000);
 
 // Physical exam and drains (EVD, lumbar drain) for each patient: { bed: { who, exam, examAt,
-// evd, ld, drain } }. Phone only, never written to the document unless added to a note.
+// examHist: [{ at, exam }], evd, ld, drain } }. examHist holds the earlier exams, newest first,
+// one per shift (see saveExam in tag.js). Phone only, never written to the document unless added to a note.
 // Unlike the shift marks they stay until a new patient is admitted to the bed. `who` is a
 // hash of the first words of the bed line (the name), not the name itself, so if someone
 // else puts a different patient in the bed in Word, the old exam isn't shown for them.
@@ -1722,7 +1723,7 @@ function setExam(bed, patch) {
   if (!patch) delete all[bed];
   else {
     const e = { ...(examFor(bed) || {}), ...patch, who: patientKey(bed) };
-    if (!e.exam && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
+    if (!e.exam && !(e.examHist && e.examHist.length) && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
   }
   writeLS(LS_EXAM, all);
   noteActivity();
@@ -1746,6 +1747,26 @@ function renderExam() {
   $('examEdit').textContent = e.exam ? 'Edit' : 'Add';
   $('examEditor').hidden = true;
   $('examToNote').hidden = !e.exam;
+  renderExamHist(e.examHist || []);
+}
+// Earlier exams, newest first, folded under the current one.
+function renderExamHist(hist) {
+  const box = $('examHist');
+  box.hidden = !hist.length;
+  $('examHistCount').textContent = `Earlier exams (${hist.length})`;
+  const list = $('examHistList');
+  list.replaceChildren();
+  for (const h of hist) {
+    const li = document.createElement('li');
+    const when = document.createElement('div');
+    when.className = 'label note';
+    when.textContent = `${makeTag(new Date(h.at))} · ${stamp(h.at)}`;
+    const p = document.createElement('p');
+    p.className = 'examText';
+    p.textContent = h.exam;
+    li.append(when, p);
+    list.append(li);
+  }
 }
 for (const [id, key] of [['evdToggle', 'evd'], ['ldToggle', 'ld']]) {
   $(id).onclick = () => {
@@ -1767,7 +1788,7 @@ $('examCancel').onclick = () => renderExam();
 $('examSave').onclick = () => {
   const exam = $('examInput').value.trim();
   const was = (examFor(currentBed) || {}).exam || '';
-  if (exam !== was) setExam(currentBed, { exam, examAt: exam ? Date.now() : null });
+  if (exam !== was) setExam(currentBed, saveExam(examFor(currentBed), exam));
   renderExam();
   if (exam !== was) toast(exam ? `Saved the exam for bed ${currentBed}` : `Cleared the exam for bed ${currentBed}`);
 };

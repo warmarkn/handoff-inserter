@@ -285,6 +285,10 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 #examEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
 #examEditor .editRow button { flex: 1; }
 .examFoot { margin: 8px 0 0; }
+.examHist { margin-top: 6px; }
+.examHist summary { cursor: pointer; }
+.examHist ol { list-style: none; margin: 6px 0 0; padding: 0; }
+.examHist li { border-top: 1px solid var(--line, #ddd); padding: 6px 0; }
 .bed.drain { box-shadow: inset 4px 0 0 var(--drain); }
 .bed.drain.seen { box-shadow: inset 4px 0 0 var(--drain), inset 0 0 0 2px var(--seen); }
 /* The blue outline still shows seen when the drain tag takes the bottom row. */

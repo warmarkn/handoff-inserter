@@ -300,6 +300,10 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 #examEditor .editRow { display: flex; gap: 8px; margin-top: 6px; }
 #examEditor .editRow button { flex: 1; }
 .examFoot { margin: 8px 0 0; }
+.examHist { margin-top: 6px; }
+.examHist summary { cursor: pointer; }
+.examHist ol { list-style: none; margin: 6px 0 0; padding: 0; }
+.examHist li { border-top: 1px solid var(--line, #ddd); padding: 6px 0; }
 .bed.drain { box-shadow: inset 4px 0 0 var(--drain); }
 .bed.drain.seen { box-shadow: inset 4px 0 0 var(--drain), inset 0 0 0 2px var(--seen); }
 /* The blue outline still shows seen when the drain tag takes the bottom row. */
@@ -548,7 +552,11 @@ header .metaBtn { flex-shrink: 0; }
       <div class="editRow"><button id="examSave" class="primary">Save</button><button id="examCancel">Cancel</button></div>
     </div>
     <button class="link small" id="examToNote" hidden>Add exam to note</button>
-    <p class="note examFoot">Kept on this phone for this patient, never written into the document unless you add it to a note.</p>
+    <details class="examHist" id="examHist" hidden>
+      <summary class="link small" id="examHistCount">Earlier exams</summary>
+      <ol id="examHistList"></ol>
+    </details>
+    <p class="note examFoot">Kept on this phone for this patient until a new admit, never written into the document unless you add it to a note. Each shift's last exam is kept as history; a second save in the same shift replaces that shift's exam.</p>
   </div>
 
   <div class="card" id="remCard">
@@ -13126,7 +13134,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /******/ ])["default"];
 });
 "use strict";
-const { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, lineTag, recentLines, MARK_GRACE_HOURS, liveMarkTags, imagingLines } = (() => {
+const { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, lineTag, recentLines, MARK_GRACE_HOURS, liveMarkTags, imagingLines, EXAM_HISTORY_MAX, saveExam } = (() => {
 // Shift tag logic. Tag = M/D + D|N, no leading zeros, e.g. "10/16D".
 //   06:00-17:59 -> D, today
 //   18:00-23:59 -> N, today
@@ -13228,7 +13236,17 @@ function imagingLines(lines) {
   return out;
 }
 
-return { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, lineTag, recentLines, MARK_GRACE_HOURS, liveMarkTags, imagingLines };
+// Saving a new physical exam for a patient. The exam it replaces goes into the dated history
+// (newest first) unless it was saved in this same shift, when the new one is taken as a
+// correction and replaces it. Returns the fields to store with the patient.
+const EXAM_HISTORY_MAX = 60;
+function saveExam(e, exam, now = new Date()) {
+  const hist = [...((e && e.examHist) || [])];
+  if (e && e.exam && e.examAt && makeTag(new Date(e.examAt)) !== makeTag(now)) hist.unshift({ at: e.examAt, exam: e.exam });
+  return { exam, examAt: exam ? now.getTime() : null, examHist: hist.slice(0, EXAM_HISTORY_MAX) };
+}
+
+return { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, lineTag, recentLines, MARK_GRACE_HOURS, liveMarkTags, imagingLines, EXAM_HISTORY_MAX, saveExam };
 })();
 const { DOCX_MIME, BED_MIN, BED_MAX, NO_BED, collectParagraphs, paraText, detectBeds, anchorFor, insertEntry, insertBed, removeBed, removeEntry, blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, dischargeBed, restoreBed, moveBed, unmoveBed, resolveOp, openDocx, docModified, buildDocx, parseDocxPayload } = (() => {
 // Docx bed detection and append-only insertion. No DOM globals: the caller
@@ -16017,7 +16035,8 @@ setInterval(() => {
 }, 30000);
 
 // Physical exam and drains (EVD, lumbar drain) for each patient: { bed: { who, exam, examAt,
-// evd, ld, drain } }. Phone only, never written to the document unless added to a note.
+// examHist: [{ at, exam }], evd, ld, drain } }. examHist holds the earlier exams, newest first,
+// one per shift (see saveExam in tag.js). Phone only, never written to the document unless added to a note.
 // Unlike the shift marks they stay until a new patient is admitted to the bed. `who` is a
 // hash of the first words of the bed line (the name), not the name itself, so if someone
 // else puts a different patient in the bed in Word, the old exam isn't shown for them.
@@ -16039,7 +16058,7 @@ function setExam(bed, patch) {
   if (!patch) delete all[bed];
   else {
     const e = { ...(examFor(bed) || {}), ...patch, who: patientKey(bed) };
-    if (!e.exam && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
+    if (!e.exam && !(e.examHist && e.examHist.length) && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
   }
   writeLS(LS_EXAM, all);
   noteActivity();
@@ -16063,6 +16082,26 @@ function renderExam() {
   $('examEdit').textContent = e.exam ? 'Edit' : 'Add';
   $('examEditor').hidden = true;
   $('examToNote').hidden = !e.exam;
+  renderExamHist(e.examHist || []);
+}
+// Earlier exams, newest first, folded under the current one.
+function renderExamHist(hist) {
+  const box = $('examHist');
+  box.hidden = !hist.length;
+  $('examHistCount').textContent = `Earlier exams (${hist.length})`;
+  const list = $('examHistList');
+  list.replaceChildren();
+  for (const h of hist) {
+    const li = document.createElement('li');
+    const when = document.createElement('div');
+    when.className = 'label note';
+    when.textContent = `${makeTag(new Date(h.at))} · ${stamp(h.at)}`;
+    const p = document.createElement('p');
+    p.className = 'examText';
+    p.textContent = h.exam;
+    li.append(when, p);
+    list.append(li);
+  }
 }
 for (const [id, key] of [['evdToggle', 'evd'], ['ldToggle', 'ld']]) {
   $(id).onclick = () => {
@@ -16084,7 +16123,7 @@ $('examCancel').onclick = () => renderExam();
 $('examSave').onclick = () => {
   const exam = $('examInput').value.trim();
   const was = (examFor(currentBed) || {}).exam || '';
-  if (exam !== was) setExam(currentBed, { exam, examAt: exam ? Date.now() : null });
+  if (exam !== was) setExam(currentBed, saveExam(examFor(currentBed), exam));
   renderExam();
   if (exam !== was) toast(exam ? `Saved the exam for bed ${currentBed}` : `Cleared the exam for bed ${currentBed}`);
 };
