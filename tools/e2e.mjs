@@ -40,7 +40,7 @@ try {
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('dialog', (d) => d.accept());
   // Desktop Chrome has no file share sheet; force the download fallback.
-  await page.evaluateOnNewDocument(() => { delete Navigator.prototype.canShare; });
+  await page.evaluateOnNewDocument(() => { delete Navigator.prototype.canShare; delete window.showSaveFilePicker; });
   const cdp = await page.createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
 
@@ -590,7 +590,7 @@ print('ok')`;
   od.on('dialog', (d) => d.accept());
   const fixtureB64 = (await readFile(fixture)).toString('base64');
   await od.evaluateOnNewDocument((b64) => {
-    localStorage.setItem('handoff.od.cfg', JSON.stringify({ clientId: '00000000-0000-0000-0000-000000000001' }));
+    localStorage.setItem('handoff.od.cfg2', JSON.stringify({ clientId: '00000000-0000-0000-0000-000000000001' }));
     localStorage.setItem('handoff.od.tok', JSON.stringify({ access: 'tok', exp: Date.now() + 3600e3, refresh: 'r' }));
     const fileBytes = () => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const srv = window.__od = { cTag: 'c1', eTag: 'e1', puts: [], content: fileBytes() };
@@ -850,6 +850,58 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   check(await sp.$eval('#candyText', (e) => e.textContent) === '🍬 2/16 (1 seen, 1 signed)', 'seen and signed earn 2 candies');
   check(await sp.$eval('#candyFill', (e) => e.style.width) === '12.5%', 'candy bar fills 2/16');
   await ctx2.close();
+
+  // A note typed but never inserted is flagged before export and can be put in from the review.
+  // On a computer Export writes over the file picked in the Save window.
+  const ctx3 = await browser.createBrowserContext();
+  const dp = await ctx3.newPage();
+  dp.on('pageerror', (e) => problems.push(e.message));
+  let asked = [], answer = true;
+  dp.on('dialog', (d) => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
+  await dp.evaluateOnNewDocument(() => {
+    window.__saved = null; window.__fail = false;
+    window.showSaveFilePicker = async (o) => ({ name: o.suggestedName, createWritable: async () => {
+      if (window.__fail) throw new DOMException('locked', 'NoModificationAllowedError');
+      return { write: async (b) => { window.__saved = b; }, close: async () => {} };
+    } });
+  });
+  await dp.goto(url);
+  await (await dp.$('#file')).uploadFile(fixture);
+  await dp.waitForSelector('#grid .bed');
+  const click = (sel) => dp.$eval(sel, (e) => e.click());
+  await click('#grid .bed[data-bed="38"]');
+  await dp.type('#text', 'Typed never inserted.');
+  await click('#back');
+  check(await dp.$eval('#grid .bed[data-bed="38"] .mark', (e) => e.textContent) === '✎', 'grid flags a typed note');
+  await click('#export');
+  check((await dp.$eval('#reviewDrafts', (e) => (e.hidden ? '' : e.textContent))).includes('Typed never inserted.'), 'review lists the typed note');
+  check(await dp.$eval('#reviewExport', (e) => e.hidden), 'nothing to export until it is inserted');
+  await click('#reviewInsertAll');
+  check(await dp.$eval('#reviewDrafts', (e) => e.hidden), 'typed note inserted from the review');
+  await dp.evaluate(() => { window.__fail = true; });
+  await click('#reviewExport');
+  await dp.waitForFunction(() => true);
+  await new Promise((r) => setTimeout(r, 300));
+  check(asked.some((m) => m.includes('was not saved')), 'a locked file is reported');
+  await click('#reviewBack');
+  check(!(await dp.$eval('#unsavedBar', (e) => e.hidden)), 'still unsaved after a failed save');
+  await dp.evaluate(() => { window.__fail = false; });
+  await click('#export');
+  await click('#reviewExport');
+  await dp.waitForSelector('#home:not([hidden])');
+  check(await dp.evaluate(async () => (await (await JSZip.loadAsync(window.__saved)).file('word/document.xml').async('string')).includes('Typed never inserted.')), 'note is in the saved Word file');
+  check(await dp.$eval('#unsavedBar', (e) => e.hidden), 'saved');
+  // Leaving a bed with an unsaved problem asks first.
+  await click('#grid .bed[data-bed="38"]');
+  await click('#probNew');
+  await dp.type('#probText', 'Hyponatremia');
+  asked = []; answer = false;
+  await click('#back');
+  check(asked.length === 1 && !(await dp.$eval('#bed', (e) => e.hidden)), 'leaving with an unsaved problem asks, and Cancel stays');
+  await click('#probAdd');
+  await click('#back');
+  check(asked.length === 1 && !(await dp.$eval('#home', (e) => e.hidden)), 'no question once it is added');
+  await ctx3.close();
 
   check(problems.length === 0, `no console errors${problems.length ? ': ' + problems.join(' | ') : ''}`);
 } finally {

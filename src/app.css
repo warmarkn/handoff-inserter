@@ -362,3 +362,8 @@ header .metaBtn { flex-shrink: 0; }
 .syncVideo { display: block; width: 100%; max-height: 50vh; background: #000; border-radius: 10px; object-fit: contain; }
 .syncStatus { font-weight: 600; margin: 10px 0; }
 .syncCodeIn { font: 600 22px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; text-transform: uppercase; width: 100%; margin: 4px 0 10px; }
+
+/* review: notes typed but never inserted */
+.reviewDrafts .todo-warn { margin: 0 0 8px; }
+.reviewDrafts ul { list-style: none; margin: 0 0 10px; padding: 0; }
+.reviewDrafts li { padding: 6px 0; overflow-wrap: anywhere; }
