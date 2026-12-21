@@ -70,6 +70,11 @@ try {
   check(await page.$eval('#prevLine', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'preview shows last body line');
   check(await page.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'summary shows the first paragraph');
   check(await page.$eval('#sinceEmpty', (e) => !e.hidden), 'since last shift is empty before any entry');
+  check(await page.$eval('#problemsCard', (e) => e.hidden), 'no Problems box without // lines');
+  // The checklist is folded by default; tapping its title unfolds it (and the phone remembers).
+  check(await page.$eval('#checkBody', (e) => e.hidden), 'checklist folded by default');
+  await page.$eval('#checkLabel', (e) => e.click());
+  check(!(await page.$eval('#checkBody', (e) => e.hidden)), 'checklist unfolds');
   // Daily checklist: tick two items; the grid shows 2/8 (checked after Insert below).
   await page.$$eval('#checks .check', (bs) => { bs[0].click(); bs[3].click(); });
   check(await page.$eval('#checkLabel', (e) => e.textContent) === 'Daily checklist 2/8', 'checklist ticks counted');
@@ -281,6 +286,55 @@ print('ok')`;
   await page.waitForSelector('#home:not([hidden])');
   check(await isDone(80), 'bed 80 added and updated');
 
+  // A note starting with "//" shows in the Problems box under the summary.
+  await tapBed(38);
+  await page.type('#text', '// Hyponatremia, on fluid restriction');
+  await page.tap('#insert');
+  await page.waitForSelector('#home:not([hidden])');
+  await tapBed(38);
+  check(!(await page.$eval('#problemsCard', (e) => e.hidden)) && await page.$eval('#problems', (e) => e.textContent) === 'Hyponatremia, on fluid restriction', 'Problems box lists // lines');
+  await page.screenshot({ path: path.join(dl, 'problems38.png') });
+  await page.tap('#back');
+  await page.waitForSelector('#home:not([hidden])');
+
+  // Exam and drains on bed 39: phone only, shown on the grid, kept through discharge + undo,
+  // dropped when a new patient is admitted.
+  await tapBed(39);
+  check(await page.$eval('#drainNote', (e) => e.hidden), 'drain details hidden without a drain');
+  await page.$eval('#evdToggle', (e) => e.click());
+  check(await page.$eval('#evdToggle', (e) => e.getAttribute('aria-pressed')) === 'true', 'EVD marked');
+  check(!(await page.$eval('#drainNote', (e) => e.hidden)), 'drain details shown with a drain');
+  await page.$eval('#drainNote', (e) => { e.value = 'Open at 10, 8 mL/h'; e.dispatchEvent(new Event('change')); });
+  await page.$eval('#examEdit', (e) => e.click());
+  await page.type('#examInput', 'GCS 14, PERRL, follows commands x4.');
+  await page.$eval('#examSave', (e) => e.click());
+  check(await page.$eval('#examText', (e) => e.textContent) === 'GCS 14, PERRL, follows commands x4.', 'exam saved and shown');
+  check(/^Physical exam · \d{1,2}\/\d{1,2} \d\d:\d\d$/.test(await page.$eval('#examLabel', (e) => e.textContent)), 'exam shows when it was saved');
+  await page.$eval('#examToNote', (e) => e.click());
+  check(await page.$eval('#text', (e) => e.value) === 'Exam: GCS 14, PERRL, follows commands x4.', 'exam added to the note box');
+  await page.$eval('#text', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  check(await page.$eval('#admText', (e) => e.textContent) === 'Admit day' && await page.$eval('#teamText', (e) => e.textContent) === 'Downgrade team', 'admit day and team unset');
+  await page.$eval('#admDate', (e) => {
+    const d = new Date(); d.setDate(d.getDate() - 2);
+    e.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    e.dispatchEvent(new Event('change'));
+  });
+  check(/^Adm \d{1,2}\/\d{1,2} · HD3$/.test(await page.$eval('#admText', (e) => e.textContent)), 'admission day shows hospital day 3');
+  await page.select('#teamSel', 'ISG');
+  check(await page.$eval('#teamText', (e) => e.textContent) === 'Down: ISG', 'downgrade team picked');
+  await page.screenshot({ path: path.join(dl, 'exam39.png'), fullPage: true });
+  await page.tap('#back');
+  await page.waitForSelector('#home:not([hidden])');
+  const drainMark = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.querySelector('.drainmark')?.textContent || '');
+  check(await drainMark(39) === 'EVD', 'grid shows EVD on bed 39');
+  check(/1 with a drain/.test(await page.$eval('#summary', (e) => e.textContent)), 'drains counted in summary');
+  await tapBed(39);
+  await page.$eval('#ldToggle', (e) => e.click());
+  await page.tap('#back');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await drainMark(39) === 'EVD+LD', 'grid shows EVD+LD');
+  await page.screenshot({ path: path.join(dl, 'grid-drain.png') });
+
   // Discharge bed 39 from the hold menu: its tile turns open. Undo brings the patient back.
   const isOpen = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.classList.contains('open'));
   await hold(39);
@@ -291,6 +345,7 @@ print('ok')`;
   check(await page.$eval('#missing', (e) => e.hidden), 'open bed not listed as missing');
   await page.tap('#undo');
   check(!(await isOpen(39)), 'undo puts bed 39 back');
+  check(await drainMark(39) === 'EVD+LD', 'drains kept through discharge and undo');
   // Discharge from the bed screen, then tap the open bed to admit a new patient there.
   await tapBed(39);
   await page.$eval('#discharge', (e) => e.scrollIntoView());
@@ -305,6 +360,8 @@ print('ok')`;
   await page.tap('#addBedSave');
   check(await page.$eval('#bedLine', (e) => e.textContent) === '39 Newadmit, Test 61F', 'admitted patient opens in bed 39');
   check((await blockText()).length === 0, 'the old patient\'s lines are gone');
+  check(await page.$eval('#examText', (e) => e.textContent) === 'No exam saved yet.' && await page.$eval('#evdToggle', (e) => e.getAttribute('aria-pressed')) === 'false', 'new patient starts with no exam or drains');
+  check(/^Adm \d{1,2}\/\d{1,2} · HD1$/.test(await page.$eval('#admText', (e) => e.textContent)) && await page.$eval('#teamText', (e) => e.textContent) === 'Downgrade team', 'admitting sets today as admission day and clears the team');
   await page.type('#text', 'Admitted to ICU.');
   await page.tap('#insert');
   await page.waitForSelector('#home:not([hidden])');

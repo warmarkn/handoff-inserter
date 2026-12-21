@@ -398,6 +398,8 @@ const DEFAULT_CHECKLIST = [
   'Family updated',
 ];
 const checklist = () => readLS(LS_CHECKLIST, DEFAULT_CHECKLIST);
+// Whether the checklist is unfolded on the bed screen (one setting for all beds; folded by default).
+const LS_CHECK_OPEN = 'handoff.checkOpen';
 function ticked(bed) {
   const e = readLS(LS_CHECKS, {})[bed];
   if (!e || !isLive(e.tag)) return [];
@@ -514,6 +516,8 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
+  const drains = beds.filter((b) => drainLabel(examFor(b))).length;
+  if (drains) $('summary').append(pill('drain', `${drains} with a drain`));
   const open = openBeds().filter(inView);
   if (open.length) $('summary').append(pill('open', `${open.length} open`));
   const missing = S.scan.missing.filter((m) => !open.includes(m) && inView(m));
@@ -559,6 +563,15 @@ function renderHome() {
       cm.textContent = `${nt}/${nc}`;
       btn.append(cm);
       btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, checklist ${nt} of ${nc}`);
+    }
+    const dr = drainLabel(examFor(b));
+    if (dr) {
+      const dm = document.createElement('span');
+      dm.className = 'drainmark';
+      dm.textContent = dr;
+      btn.append(dm);
+      btn.classList.add('drain');
+      btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, ${dr === 'LD' ? 'lumbar drain' : dr === 'EVD' ? 'EVD' : 'EVD and lumbar drain'}`);
     }
     const rs = remsFor(b);
     if (rs.length) {
@@ -737,6 +750,8 @@ function renderBed() {
   renderBlock();
   renderRems();
   renderChecks();
+  renderExam();
+  renderMeta();
   renderEmpty();
   renderPhrases();
 }
@@ -758,11 +773,21 @@ function renderEmpty() {
 function renderSummary() {
   const lines = blockLines(S.scan, currentBed);
   const first = lines[0];
-  const summary = first && !lineTag(first.text) ? first : null;
+  const summary = first && !lineTag(first.text) && !first.text.trimStart().startsWith('//') ? first : null;
   $('summaryCard').hidden = !summary;
   $('summaryText').textContent = summary ? summary.text : '';
   $('summaryText').classList.remove('open');
   summaryLine = summary;
+  // Problems: every line in the block that starts with "//", shown under the summary.
+  // A shift tag before the "//" (a problem added from the app) is allowed.
+  const probs = lines.map((l) => /^\s*(?:\d{1,2}\/\d{1,2}[DN]\s+)?\/\/\s*(.*)$/.exec(l.text)).filter(Boolean);
+  $('problemsCard').hidden = !probs.length;
+  $('problems').innerHTML = '';
+  for (const m of probs) {
+    const li = document.createElement('li');
+    li.textContent = m[1] || '(blank)';
+    $('problems').append(li);
+  }
   $('summaryText').hidden = false;
   $('summaryEdit').hidden = false;
   $('summaryEditor').hidden = true;
@@ -794,6 +819,10 @@ function renderChecks() {
   const items = checklist();
   const done = new Set(ticked(currentBed));
   $('checkLabel').textContent = `Daily checklist ${done.size}/${items.length}`;
+  const open = !!readLS(LS_CHECK_OPEN, false);
+  $('checkLabel').setAttribute('aria-expanded', open);
+  $('checkBody').hidden = !open;
+  $('checkEdit').hidden = !open;
   const box = $('checks');
   box.innerHTML = '';
   for (const item of items) {
@@ -987,6 +1016,8 @@ $('addBedSave').onclick = () => {
   setEmptyBed(bed, false);
   setTicked(bed, []);
   writeRems(readRems().filter((r) => r.bed !== bed));
+  setExam(bed, null);
+  setExam(bed, { adm: toISODate(new Date()) });
   openBed(bed);
   toast(`Admitted to bed ${bed}`);
 };
@@ -1435,6 +1466,11 @@ $('phraseSave').onclick = () => {
 $('phraseCancel').onclick = () => { $('phraseEditor').hidden = true; };
 
 $('summaryText').onclick = () => $('summaryText').classList.toggle('open');
+$('checkLabel').onclick = () => {
+  writeLS(LS_CHECK_OPEN, !readLS(LS_CHECK_OPEN, false));
+  $('checkEditor').hidden = true;
+  renderChecks();
+};
 $('checkEdit').onclick = () => {
   $('checkList').value = checklist().join('\n');
   $('checkEditor').hidden = false;
@@ -1591,6 +1627,118 @@ setInterval(() => {
   if (!$('home').hidden) { renderUnsaved(); renderDue(); if (fresh.length) renderHome(); }
   else if (!$('bed').hidden && fresh.length) renderRems();
 }, 30000);
+
+// Physical exam and drains (EVD, lumbar drain) for each patient: { bed: { who, exam, examAt,
+// evd, ld, drain } }. Phone only, never written to the document unless added to a note.
+// Unlike the shift marks they stay until a new patient is admitted to the bed. `who` is a
+// hash of the first words of the bed line (the name), not the name itself, so if someone
+// else puts a different patient in the bed in Word, the old exam isn't shown for them.
+const LS_EXAM = 'handoff.exam';
+function patientKey(bed) {
+  const b = S && S.scan.beds.find((x) => x.bed === bed);
+  if (!b) return null;
+  const words = paraText(b.para).toLowerCase().replace(/^\D*\d+\s*/, '').match(/[a-z]+/g) || [];
+  let h = 5381;
+  for (const c of words.slice(0, 2).join(' ')) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+  return h.toString(36);
+}
+function examFor(bed) {
+  const e = readLS(LS_EXAM, {})[bed];
+  return e && e.who === patientKey(bed) ? e : null;
+}
+function setExam(bed, patch) {
+  const all = readLS(LS_EXAM, {});
+  if (!patch) delete all[bed];
+  else {
+    const e = { ...(examFor(bed) || {}), ...patch, who: patientKey(bed) };
+    if (!e.exam && !e.evd && !e.ld && !e.drain && !e.adm && !e.team) delete all[bed]; else all[bed] = e;
+  }
+  writeLS(LS_EXAM, all);
+  noteActivity();
+}
+const drainLabel = (e) => (e ? [e.evd && 'EVD', e.ld && 'LD'].filter(Boolean).join('+') : '');
+const stamp = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`; };
+
+function renderExam() {
+  const e = examFor(currentBed) || {};
+  for (const [id, on] of [['evdToggle', !!e.evd], ['ldToggle', !!e.ld]]) {
+    $(id).setAttribute('aria-pressed', on);
+    $(id).textContent = `${on ? '✓ ' : ''}${id === 'evdToggle' ? 'EVD' : 'Lumbar drain'}`;
+  }
+  $('drainNote').hidden = !(e.evd || e.ld || e.drain);
+  if (document.activeElement !== $('drainNote')) $('drainNote').value = e.drain || '';
+  $('examLabel').textContent = e.examAt ? `Physical exam · ${stamp(e.examAt)}` : 'Physical exam';
+  $('examText').textContent = e.exam || 'No exam saved yet.';
+  $('examText').classList.toggle('none', !e.exam);
+  $('examText').hidden = false;
+  $('examEdit').hidden = false;
+  $('examEdit').textContent = e.exam ? 'Edit' : 'Add';
+  $('examEditor').hidden = true;
+  $('examToNote').hidden = !e.exam;
+}
+for (const [id, key] of [['evdToggle', 'evd'], ['ldToggle', 'ld']]) {
+  $(id).onclick = () => {
+    const e = examFor(currentBed) || {};
+    setExam(currentBed, { [key]: !e[key] });
+    renderExam();
+  };
+}
+$('drainNote').onchange = () => { setExam(currentBed, { drain: $('drainNote').value.trim() }); renderExam(); };
+$('examEdit').onclick = () => {
+  $('examInput').value = (examFor(currentBed) || {}).exam || '';
+  $('examText').hidden = true;
+  $('examEdit').hidden = true;
+  $('examToNote').hidden = true;
+  $('examEditor').hidden = false;
+  $('examInput').focus();
+};
+$('examCancel').onclick = () => renderExam();
+$('examSave').onclick = () => {
+  const exam = $('examInput').value.trim();
+  const was = (examFor(currentBed) || {}).exam || '';
+  if (exam !== was) setExam(currentBed, { exam, examAt: exam ? Date.now() : null });
+  renderExam();
+  if (exam !== was) toast(exam ? `Saved the exam for bed ${currentBed}` : `Cleared the exam for bed ${currentBed}`);
+};
+// Put the exam into the note box, so it can go into the document with Insert.
+$('examToNote').onclick = () => {
+  const e = examFor(currentBed);
+  if (!e || !e.exam) return;
+  const ta = $('text');
+  const cur = ta.value.trimEnd();
+  ta.value = `${cur}${cur ? ' ' : ''}Exam: ${e.exam.replace(/\s*\n+\s*/g, '; ')}`;
+  ta.dispatchEvent(new Event('input'));
+  ta.scrollIntoView({ block: 'center' });
+};
+
+// Day of admission and primary team on downgrade, at the top right beside the patient line.
+// Kept with the exam (phone only, per patient). Hospital day 1 is the day of admission.
+function renderMeta() {
+  const e = examFor(currentBed) || {};
+  if (e.adm) {
+    const d = fromISODate(e.adm);
+    const today = new Date();
+    const hd = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - d) / 864e5) + 1;
+    $('admText').textContent = `Adm ${d.getMonth() + 1}/${d.getDate()} · HD${hd}`;
+  } else $('admText').textContent = 'Admit day';
+  $('admDate').value = e.adm || '';
+  $('admBtn').classList.toggle('unset', !e.adm);
+  $('teamText').textContent = e.team ? `Down: ${e.team}` : 'Downgrade team';
+  $('teamBtn').classList.toggle('unset', !e.team);
+  const known = ['', 'ISG', 'Trauma', 'None'];
+  $('teamSel').value = known.includes(e.team || '') ? (e.team || '') : '__other';
+}
+$('admDate').onchange = () => { setExam(currentBed, { adm: $('admDate').value || null }); renderMeta(); };
+$('teamSel').onchange = () => {
+  let team = $('teamSel').value;
+  if (team === '__other') {
+    const was = (examFor(currentBed) || {}).team;
+    team = (prompt('Primary team on downgrade', ['ISG', 'Trauma', 'None'].includes(was) ? '' : was || '') || '').trim();
+    if (!team) { renderMeta(); return; }
+  }
+  setExam(currentBed, { team: team || null });
+  renderMeta();
+};
 
 // The summary (first paragraph under the bed line) is older text, so it is read-only in the
 // block, but it goes stale: Edit replaces it after a confirm showing old and new. Undo and

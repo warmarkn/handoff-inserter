@@ -92,7 +92,16 @@
       <button id="bedNext" aria-label="Next bed">›</button>
     </div>
   </header>
-  <p class="bedline" id="bedLine"></p>
+  <div class="bedRow">
+    <p class="bedline" id="bedLine"></p>
+    <div class="bedMeta">
+      <label class="metaBtn" id="admBtn"><span id="admText">Admit day</span><input type="date" id="admDate" aria-label="Day of admission"></label>
+      <label class="metaBtn" id="teamBtn"><span id="teamText">Downgrade team</span>
+        <select id="teamSel" aria-label="Primary team on downgrade">
+          <option value="">Not set</option><option>ISG</option><option>Trauma</option><option>None</option><option value="__other">Other…</option>
+        </select></label>
+    </div>
+  </div>
   <div class="card shiftAsk" id="shiftAskBed" hidden></div>
   <div class="card summaryCard" id="summaryCard" hidden>
     <div class="checkHead"><span class="label note">Summary</span><button class="link small" id="summaryEdit">Edit</button></div>
@@ -101,6 +110,10 @@
       <textarea id="summaryInput" autocapitalize="sentences" aria-label="Patient summary"></textarea>
       <div class="editRow"><button id="summarySave" class="primary">Save</button><button id="summaryCancel">Cancel</button></div>
     </div>
+  </div>
+  <div class="card problemsCard" id="problemsCard" hidden>
+    <div class="label note">Problems</div>
+    <ul class="problems" id="problems"></ul>
   </div>
   <div class="card sinceCard">
     <div class="label note" id="sinceLabel">Since last shift</div>
@@ -144,6 +157,26 @@
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
   </div>
 
+  <div class="card examCard" id="examCard">
+    <div class="label note">Exam &amp; drains</div>
+    <div class="drainRow" role="group" aria-label="Drains">
+      <button id="evdToggle" aria-pressed="false">EVD</button>
+      <button id="ldToggle" aria-pressed="false">Lumbar drain</button>
+    </div>
+    <input type="text" id="drainNote" placeholder="Drain: level, open or clamped, output" autocapitalize="sentences" aria-label="Drain details" hidden>
+    <div class="checkHead examHead">
+      <span class="label note" id="examLabel">Physical exam</span>
+      <button class="link small" id="examEdit">Edit</button>
+    </div>
+    <p class="examText" id="examText"></p>
+    <div id="examEditor" hidden>
+      <textarea id="examInput" autocapitalize="sentences" aria-label="Physical exam" placeholder="e.g. GCS 15, A&amp;O x3, PERRL, face symmetric, full strength x4, no drift"></textarea>
+      <div class="editRow"><button id="examSave" class="primary">Save</button><button id="examCancel">Cancel</button></div>
+    </div>
+    <button class="link small" id="examToNote" hidden>Add exam to note</button>
+    <p class="note examFoot">Kept on this phone for this patient, never written into the document unless you add it to a note.</p>
+  </div>
+
   <div class="card" id="remCard">
     <div class="label note">Reminders</div>
     <ul class="rems" id="remList"></ul>
@@ -157,14 +190,16 @@
 
   <div class="card" id="checkCard">
     <div class="checkHead">
-      <span class="label note" id="checkLabel">Daily checklist</span>
+      <button class="link collapse" id="checkLabel" aria-expanded="false" aria-controls="checkBody">Daily checklist</button>
       <button class="link small" id="checkEdit">Edit list</button>
     </div>
+    <div id="checkBody" hidden>
     <div class="checks" id="checks"></div>
     <div id="checkEditor" hidden>
       <div class="note">One item per line. Ticks stay on this phone and reset at shift change.</div>
       <textarea id="checkList" autocapitalize="sentences"></textarea>
       <div class="editRow"><button id="checkSave" class="primary">Save</button><button id="checkCancel">Cancel</button></div>
+    </div>
     </div>
   </div>
 
