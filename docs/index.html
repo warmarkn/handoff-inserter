@@ -15802,10 +15802,10 @@ function openReview() {
 }
 
 // ---------- export ----------
-const canShareDocx = () => !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'handoff.docx', { type: DOCX_MIME })] }));
-// Chrome and Edge on a computer can't share a .docx, and a download never replaces the
-// handoff: it becomes "name (1).docx" in Downloads. They can write over a file the user picks.
-const savesInPlace = () => !canShareDocx() && typeof window.showSaveFilePicker === 'function';
+// Chrome and Edge on a computer can't share a .docx, though canShare says they can (share()
+// is refused), and a download never replaces the handoff: it becomes "name (1).docx" in
+// Downloads. They can write over a file the user picks, so that comes first. iOS has no picker.
+const savesInPlace = () => typeof window.showSaveFilePicker === 'function';
 
 // Marks the session saved, unless something was changed while the save was running.
 function markSaved(rev) {
@@ -15814,13 +15814,15 @@ function markSaved(rev) {
   S.unsavedSince = null;
 }
 
+// Returns false if this browser won't save in place, so the caller can download instead.
 async function saveInPlace(name, rev) {
   let handle;
   try {
     handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Word document', accept: { [DOCX_MIME]: ['.docx'] } }] });
   } catch (e) {
-    if (e.name === 'AbortError') return;
-    throw e;
+    if (e.name === 'AbortError') return true;
+    console.warn('save window', e);
+    return false;
   }
   try {
     const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
@@ -15829,43 +15831,54 @@ async function saveInPlace(name, rev) {
     await w.close();
   } catch (e) {
     console.warn('save', e);
+    if (e.name === 'NotAllowedError') return false; // blocked by the user or by IT policy
     alert(`${handle.name} was not saved. If it is open in Word, close it there and tap Export again.\n\n${e.message || e}`);
-    return;
+    return true;
   }
   markSaved(rev);
   save();
   renderHome();
   toast(`Saved ${handle.name}. Open it in Word and check it before relying on it.`);
+  return true;
 }
 
+function downloadDoc(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+let shareRefused = null; // the `rev` whose share was refused once
 async function exportDoc() {
   const rev = S.rev;
-  if (savesInPlace()) { await saveInPlace(S.name, rev); return; }
+  if (savesInPlace() && await saveInPlace(S.name, rev)) return;
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
   // Same name as the file that was opened, so saving it back over the original replaces it.
   const name = S.name;
   const file = new File([blob], name, { type: DOCX_MIME });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  let shared = false;
+  // Refused once can mean the tap was too long ago (iOS); refused again means it never will.
+  if (!savesInPlace() && shareRefused !== rev && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
+      shared = true;
     } catch (e) {
       if (e.name === 'AbortError') return;
-      if (e.name === 'NotAllowedError') { S.blob = blob; toast('Ready. Tap Export again.'); return; }
+      if (e.name === 'NotAllowedError') { S.blob = blob; shareRefused = rev; toast('Ready. Tap Export again.'); return; }
       throw e;
     }
-  } else {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  }
+  } else downloadDoc(blob, name);
+  shareRefused = null;
   markSaved(rev);
   save();
   renderHome();
-  toast(`Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`);
+  toast(shared
+    ? `Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`
+    : `Downloaded a separate copy of ${name}. The original has not changed: open the newest copy in Downloads and save it over the original.`);
 }
 
 // ---------- helpers ----------

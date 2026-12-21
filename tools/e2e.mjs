@@ -176,7 +176,7 @@ print('ok')`;
 
   await page.tap('#export');
   await page.tap('#reviewExport');
-  await page.waitForFunction((n) => document.getElementById('toast').textContent.includes(`Exported ${n}.`), {}, file);
+  await page.waitForFunction((n) => document.getElementById('toast').textContent.includes(`separate copy of ${n}.`), {}, file);
   check(true, 're-export reuses the file name');
 
   await page.tap('#clearAll');
@@ -860,6 +860,9 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   dp.on('dialog', (d) => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
   await dp.evaluateOnNewDocument(() => {
     window.__saved = null; window.__fail = false;
+    // As in Chrome and Edge on Windows: canShare says yes, share() refuses a .docx.
+    Navigator.prototype.canShare = () => true;
+    Navigator.prototype.share = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
     window.showSaveFilePicker = async (o) => ({ name: o.suggestedName, createWritable: async () => {
       if (window.__fail) throw new DOMException('locked', 'NoModificationAllowedError');
       return { write: async (b) => { window.__saved = b; }, close: async () => {} };
@@ -880,7 +883,6 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   check(await dp.$eval('#reviewDrafts', (e) => e.hidden), 'typed note inserted from the review');
   await dp.evaluate(() => { window.__fail = true; });
   await click('#reviewExport');
-  await dp.waitForFunction(() => true);
   await new Promise((r) => setTimeout(r, 300));
   check(asked.some((m) => m.includes('was not saved')), 'a locked file is reported');
   await click('#reviewBack');
@@ -891,6 +893,12 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   await dp.waitForSelector('#home:not([hidden])');
   check(await dp.evaluate(async () => (await (await JSZip.loadAsync(window.__saved)).file('word/document.xml').async('string')).includes('Typed never inserted.')), 'note is in the saved Word file');
   check(await dp.$eval('#unsavedBar', (e) => e.hidden), 'saved');
+  // Where the Save window is blocked, Export downloads a copy and says so.
+  await dp.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException('blocked', 'SecurityError'); }; HTMLAnchorElement.prototype.click = function () { window.__dl = this.download; }; });
+  await click('#export');
+  await click('#reviewExport');
+  await dp.waitForSelector('#home:not([hidden])');
+  check(await dp.evaluate(() => window.__dl) === 'synthetic-handoff.docx' && (await dp.$eval('#toast', (e) => e.textContent)).includes('separate copy'), 'a blocked Save window falls back to a download');
   // Leaving a bed with an unsaved problem asks first.
   await click('#grid .bed[data-bed="38"]');
   await click('#probNew');
