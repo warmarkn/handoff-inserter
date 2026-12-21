@@ -367,6 +367,81 @@ print('ok')`;
   await page.waitForSelector('#home:not([hidden])');
   check(await isDone(39) && !(await isOpen(39)), 'bed 39 occupied and updated');
 
+  // Imaging box: every sentence with CT, MRI or MRA, with the shift it was written in.
+  await tapBed(40);
+  check(await page.$eval('#imagingCard', (e) => e.hidden), 'no Imaging box without CT or MR');
+  await page.type('#text', 'CT head stable. Off pressors. MRI brain ordered.');
+  await page.tap('#insert');
+  await page.waitForSelector('#home:not([hidden])');
+  await tapBed(40);
+  const imgs = await page.$$eval('#imaging li', (els) => els.map((e) => e.textContent));
+  check(imgs.length === 2 && /^\d{1,2}\/\d{1,2}[DN] CT head stable\.$/.test(imgs[0]) && imgs[1].endsWith(' MRI brain ordered.'), `Imaging box lists the CT and MRI sentences (${imgs.join(' | ')})`);
+  // Acuity on the bed screen, and a task that carries over.
+  await page.select('#acuSel', '1');
+  check(await page.$eval('#acuText', (e) => e.textContent) === '● High', 'acuity set on the bed screen');
+  await page.type('#taskText', 'Follow up MRI read');
+  await page.$eval('#taskAdd', (e) => e.click());
+  check(await page.$eval('#taskLabel', (e) => e.textContent) === 'Tasks (1 open)', 'task added');
+  await page.screenshot({ path: path.join(dl, 'imaging-tasks40.png'), fullPage: true });
+  await backHome();
+  const acuMark = (n) => page.$eval(`#grid .bed[data-bed="${n}"]`, (e) => e.querySelector('.acumark')?.className || '');
+  check(/acu1/.test(await acuMark(40)), 'grid shows high acuity on bed 40');
+  check(await page.$eval('#grid .bed[data-bed="40"] .taskmark', (e) => e.textContent) === '☐1', 'grid shows the open task');
+  check(/1 open task/.test(await page.$eval('#summary', (e) => e.textContent)), 'open tasks counted in summary');
+  await hold(41);
+  await page.tap('#menuAcu2');
+  await page.waitForSelector('#home:not([hidden])');
+  check(/acu2/.test(await acuMark(41)), 'acuity set from the hold menu');
+  const order = () => page.$$eval('#grid .bed', (els) => els.map((e) => Number(e.dataset.bed)));
+  await page.tap('#sort-acuity');
+  let o = await order();
+  check(o[0] === 40 && o[1] === 41, `acuity order puts 40 then 41 first (${o.slice(0, 4).join(',')})`);
+  await page.screenshot({ path: path.join(dl, 'grid-acuity.png') });
+  // Rounding order: first time opens the editor; move the first bed down one place.
+  await page.tap('#sort-round');
+  await page.waitForSelector('#roundSheet:not([hidden])');
+  const first = await page.$$eval('#roundList li', (els) => els.slice(0, 2).map((e) => Number(e.dataset.bed)));
+  await page.$eval('#roundList li button[aria-label^="Move bed"][aria-label$="down"]', (e) => e.click());
+  await page.screenshot({ path: path.join(dl, 'round-order.png') });
+  await page.$eval('#roundSave', (e) => e.click());
+  o = await order();
+  check(o[0] === first[1] && o[1] === first[0], `rounding order saved (${o.slice(0, 3).join(',')})`);
+  await tapBed(o[0]);
+  check(await page.$eval('#bedPrev', (e) => e.disabled), '‹ › follow the rounding order');
+  await backHome();
+  await page.tap('#sort-bed');
+  o = await order();
+  check(o[0] === 31, 'bed order again');
+  // Tick the task: it stays struck through this shift and leaves the grid.
+  await tapBed(40);
+  await page.$eval('#taskList input', (e) => e.click());
+  check(await page.$eval('#taskList li', (e) => e.classList.contains('done')) && await page.$eval('#taskLabel', (e) => e.textContent) === 'Tasks', 'ticked task struck through');
+  await backHome();
+  check(await page.$$eval('#grid .bed[data-bed="40"] .taskmark', (e) => e.length) === 0, 'ticked task leaves the grid');
+
+  // Move bed 46 to bed 82: its lines and acuity go with it, 46 is left open; undo moves it back.
+  await hold(46);
+  await page.tap('#menuAcu3');
+  await page.waitForSelector('#home:not([hidden])');
+  await page.evaluate(() => { window.__prompt = window.prompt; window.prompt = () => '82'; });
+  await tapBed(46);
+  await page.$eval('#moveBed', (e) => e.click());
+  await page.waitForFunction(() => document.getElementById('bedTitle').textContent === 'Bed 82');
+  check(await page.$eval('#bedLine', (e) => e.textContent) === '82 Zoe, Test  46M  synthetic dx 46', 'bed line renumbered to 82');
+  check((await blockText()).includes('HPI: fake history for bed 46.'), 'the patient\'s lines moved with them');
+  check(await page.$eval('#acuText', (e) => e.textContent) === '● Low', 'acuity moved with the patient');
+  await backHome();
+  check(await isOpen(46), 'bed 46 left open');
+  check(await page.$eval('#undo', (e) => e.textContent) === 'Undo (bed 46→82)', 'undo names the move');
+  await page.tap('#undo');
+  check(!(await isOpen(46)) && await page.$$eval('#grid .bed[data-bed="82"]', (e) => e.length) === 0, 'undo moves the patient back');
+  check(/acu3/.test(await acuMark(46)), 'acuity back on bed 46');
+  await hold(46);
+  await page.tap('#menuMove');
+  await page.waitForSelector('#home:not([hidden])');
+  check(await isOpen(46) && /acu3/.test(await acuMark(82)), 'moved again from the hold menu');
+  await page.evaluate(() => { window.prompt = window.__prompt; });
+
   // A colleague edits the shared file meanwhile: the newest copy comes back from Word.
   // Refresh puts this session's changes back on top without losing theirs.
   const colleague = await page.evaluate(async (b64) => {
@@ -408,6 +483,8 @@ i = t.index('44 Newpatient, Test 50M'); assert t[i+1].endswith(' Admitted.'), t[
 i = t.index('80 Overflow, Test 70F'); assert t[i+1].endswith(' Boarding in ED.'), t[i+1]
 i = t.index('39 Newadmit, Test 61F'); assert t[i+1].endswith(' Admitted to ICU.'), t[i+1]
 assert 'HPI: fake history for bed 39.' not in t
+i = t.index('82 Zoe, Test  46M  synthetic dx 46'); assert t[i+1] == 'HPI: fake history for bed 46.', t[i+1]
+assert not any(x.startswith('46 ') for x in t)
 print('ok')`;
   check(execFileSync(PY, ['-c', py3, path.join(dl, file3)]).toString().trim() === 'ok', 'refreshed export verified with python-docx');
 

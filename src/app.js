@@ -1,9 +1,9 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
-  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified,
+  replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified, moveBed, unmoveBed,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
-import { shiftFor, formatTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines } from './tag.js';
+import { shiftFor, formatTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines, imagingLines } from './tag.js';
 import * as OD from './onedrive.js';
 /* global JSZip */
 
@@ -19,6 +19,8 @@ const $ = (id) => document.getElementById(id);
 //   { kind: 'bed', bed, line }                 admit: a new bed line (line starts with the number)
 //   { kind: 'discharge', bed, line, count }    remove the whole block; line = its bed line,
 //                                              count = its lines (for the review screen)
+//   { kind: 'move', bed, to, prev, line }      move the patient and their lines from bed to
+//                                              `to`; prev / line = old / new bed line
 // Replay is deterministic, so `index` finds the same paragraph again on resume.
 // `undos` parallels `ops`. `mine` holds paragraphs added or edited this session.
 let S = null;
@@ -179,6 +181,18 @@ function applyOp(s, op) {
     const node = (op.kind === 'bed' ? insertBed : insertEntry)(s.doc, s.scan, op.bed, op.line);
     s.mine.add(node);
     rec = { node };
+  } else if (op.kind === 'move') {
+    rememberBed(op.to);
+    const b = s.scan.beds.find((x) => x.bed === op.bed);
+    if (!b || paraText(b.para) !== op.prev) throw new Error(`Saved move of bed ${op.bed} no longer matches the document.`);
+    rec = moveBed(s.doc, s.scan, op.bed, op.to, op.line);
+    // Lines of this session move with the patient (the copies replace them in the document).
+    const old = blockLines(s.scan, op.bed).map((l) => l.para);
+    const copies = rec.copies.filter((c) => paraText(c).trim());
+    rec.mine = [];
+    if (copies.length === old.length) {
+      old.forEach((p, i) => { if (s.mine.delete(p)) { s.mine.add(copies[i]); rec.mine.push([p, copies[i]]); } });
+    }
   } else if (op.kind === 'discharge') {
     const b = s.scan.beds.find((x) => x.bed === op.bed);
     if (!b || paraText(b.para) !== op.line) throw new Error(`Saved discharge of bed ${op.bed} no longer matches the document.`);
@@ -205,6 +219,9 @@ function revertOp(s, op, rec) {
     s.mine.delete(rec.node);
   } else if (op.kind === 'discharge') {
     restoreBed(rec);
+  } else if (op.kind === 'move') {
+    unmoveBed(rec);
+    for (const [was, now] of rec.mine || []) { s.mine.delete(now); s.mine.add(was); }
   } else if (op.kind === 'edit') {
     revertReplace(rec);
     s.mine.delete(rec.node);
@@ -270,6 +287,7 @@ function undoLast() {
   changed();
   if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
   if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
+  if (op.kind === 'move') { movePhoneData(op.to, op.bed); toast(`Moved the patient back to bed ${op.bed}`); return; }
   const what = op.summary ? 'Put back summary' : { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
@@ -429,7 +447,7 @@ const VIEWS = {
 };
 const view = () => (VIEWS[readLS(LS_VIEW, 'nights')] ? readLS(LS_VIEW, 'nights') : 'nights');
 const inView = (b) => VIEWS[view()].has(b);
-const viewBeds = () => S.scan.beds.map((b) => b.bed).filter(inView);
+const viewBeds = () => orderBeds(S.scan.beds.map((b) => b.bed).filter(inView));
 function renderViewSeg() {
   for (const [k, v] of Object.entries(VIEWS)) {
     const btn = $(`view-${k}`);
@@ -472,7 +490,7 @@ function currentTag() {
 // tapping one admits a patient there.
 function openBeds() {
   const inDoc = new Set(S.scan.beds.map((b) => b.bed));
-  return [...new Set(S.ops.filter((o) => o.kind === 'discharge').map((o) => o.bed))].filter((b) => !inDoc.has(b));
+  return [...new Set(S.ops.filter((o) => o.kind === 'discharge' || o.kind === 'move').map((o) => o.bed))].filter((b) => !inDoc.has(b));
 }
 
 // ---------- UI: home ----------
@@ -494,6 +512,7 @@ function renderHome() {
   $('filename').textContent = (S.od ? '☁︎ OneDrive · ' : '') + (S.modified ? `${S.name} · last saved ${when(S.modified)}` : S.name);
   $('odRefresh').hidden = !S.od;
   renderViewSeg();
+  renderSortSeg();
   renderShiftAsk();
   renderUnsaved();
   renderDue();
@@ -518,6 +537,8 @@ function renderHome() {
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
   const drains = beds.filter((b) => drainLabel(examFor(b))).length;
   if (drains) $('summary').append(pill('drain', `${drains} with a drain`));
+  const tasks = beds.reduce((n, b) => n + openTasks(b).length, 0);
+  if (tasks) $('summary').append(pill('task', `${tasks} open task${tasks === 1 ? '' : 's'}`));
   const open = openBeds().filter(inView);
   if (open.length) $('summary').append(pill('open', `${open.length} open`));
   const missing = S.scan.missing.filter((m) => !open.includes(m) && inView(m));
@@ -525,7 +546,7 @@ function renderHome() {
 
   const grid = $('grid');
   grid.innerHTML = '';
-  for (const b of [...beds, ...open].sort((x, y) => x - y)) {
+  for (const b of orderBeds([...beds, ...open])) {
     if (open.includes(b)) {
       const btn = document.createElement('button');
       btn.className = 'bed open';
@@ -572,6 +593,21 @@ function renderHome() {
       btn.append(dm);
       btn.classList.add('drain');
       btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, ${dr === 'LD' ? 'lumbar drain' : dr === 'EVD' ? 'EVD' : 'EVD and lumbar drain'}`);
+    }
+    const acu = acuityOf(b);
+    if (acu) {
+      const am = document.createElement('span');
+      am.className = `acumark acu${acu}`;
+      btn.append(am);
+      btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, acuity ${ACU[acu].toLowerCase()}`);
+    }
+    const nTask = openTasks(b).length;
+    if (nTask) {
+      const tm = document.createElement('span');
+      tm.className = 'taskmark';
+      tm.textContent = `☐${nTask}`;
+      btn.append(tm);
+      btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, ${nTask} open task${nTask === 1 ? '' : 's'}`);
     }
     const rs = remsFor(b);
     if (rs.length) {
@@ -622,7 +658,7 @@ function renderHome() {
 
   const last = S.ops[S.ops.length - 1];
   $('undo').disabled = !last;
-  $('undo').textContent = last ? `Undo (bed ${last.bed})` : 'Undo';
+  $('undo').textContent = last ? `Undo (bed ${last.kind === 'move' ? `${last.bed}→${last.to}` : last.bed})` : 'Undo';
   $('export').disabled = !S.ops.length;
   show('home');
 }
@@ -653,6 +689,7 @@ function openBedMenu(bed) {
   $('menuPended').setAttribute('aria-pressed', note === 'pended');
   $('menuSigned').setAttribute('aria-pressed', note === 'signed');
   $('menuEmpty').hidden = ownLines(bed).length > 0 && !isEmptyBed(bed);
+  for (const n of [1, 2, 3]) $(`menuAcu${n}`).setAttribute('aria-pressed', String(acuityOf(bed) === n));
   $('bedMenu').hidden = false;
 }
 function closeBedMenu() { $('bedMenu').hidden = true; menuBed = null; }
@@ -752,6 +789,8 @@ function renderBed() {
   renderChecks();
   renderExam();
   renderMeta();
+  renderAcuity();
+  renderTasks();
   renderEmpty();
   renderPhrases();
 }
@@ -787,6 +826,16 @@ function renderSummary() {
     const li = document.createElement('li');
     li.textContent = m[1] || '(blank)';
     $('problems').append(li);
+  }
+  // Imaging: every sentence that mentions a CT or MR study, with the shift it was written in.
+  const imgs = imagingLines(lines);
+  $('imagingCard').hidden = !imgs.length;
+  $('imaging').innerHTML = '';
+  for (const m of imgs) {
+    const li = document.createElement('li');
+    if (m.tag) { const t = document.createElement('b'); t.className = 'imgTag'; t.textContent = m.tag; li.append(t, ' '); }
+    li.append(m.text);
+    $('imaging').append(li);
   }
   $('summaryText').hidden = false;
   $('summaryEdit').hidden = false;
@@ -1029,8 +1078,9 @@ function openReview() {
   list.innerHTML = '';
   const byBed = new Map();
   for (const op of S.ops) {
-    if (!byBed.has(op.bed)) byBed.set(op.bed, []);
-    byBed.get(op.bed).push(op);
+    const k = op.kind === 'move' ? op.to : op.bed;
+    if (!byBed.has(k)) byBed.set(k, []);
+    byBed.get(k).push(op);
   }
   $('reviewEmpty').hidden = byBed.size > 0;
   for (const bed of [...byBed.keys()].sort((a, b) => a - b)) {
@@ -1046,9 +1096,9 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = op.summary ? 'Edited summary' : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
+      label.textContent = op.summary ? 'Edited summary' : op.kind === 'move' ? `Moved from bed ${op.bed}` : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
-      if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge') {
+      if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge' || op.kind === 'move') {
         const was = document.createElement('div');
         was.className = 'was';
         was.textContent = op.kind === 'discharge'
@@ -1651,7 +1701,7 @@ function setExam(bed, patch) {
   if (!patch) delete all[bed];
   else {
     const e = { ...(examFor(bed) || {}), ...patch, who: patientKey(bed) };
-    if (!e.exam && !e.evd && !e.ld && !e.drain && !e.adm && !e.team) delete all[bed]; else all[bed] = e;
+    if (!e.exam && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
   }
   writeLS(LS_EXAM, all);
   noteActivity();
@@ -1762,6 +1812,208 @@ $('summarySave').onclick = () => {
   toast(`Updated the summary for bed ${currentBed}`);
   renderBed();
 };
+
+// ---------- acuity, rounding order ----------
+// Acuity (1 high, 2 medium, 3 low) is kept with the exam (phone only, per patient). The grid
+// can be sorted by bed number, by acuity, or in your own rounding order; Insert & next and
+// ‹ › follow the same order. The rounding order is a list of bed numbers on the phone.
+const ACU = { 1: 'High', 2: 'Medium', 3: 'Low' };
+const acuityOf = (bed) => (examFor(bed) || {}).acu || null;
+function setAcuity(bed, acu) { setExam(bed, { acu: acu || null }); }
+const LS_SORT = 'handoff.sort', LS_ROUND = 'handoff.round';
+const SORTS = { bed: 'Bed #', acuity: 'Acuity', round: 'My order' };
+const sortMode = () => (SORTS[readLS(LS_SORT, 'bed')] ? readLS(LS_SORT, 'bed') : 'bed');
+function orderBeds(list, mode = sortMode()) {
+  const byNum = [...list].sort((a, b) => a - b);
+  if (mode === 'acuity') return byNum.sort((a, b) => (acuityOf(a) || 9) - (acuityOf(b) || 9) || a - b);
+  if (mode === 'round') {
+    const pos = new Map(readLS(LS_ROUND, []).map((b, i) => [b, i]));
+    return byNum.sort((a, b) => (pos.has(a) ? pos.get(a) : 1e6 + a) - (pos.has(b) ? pos.get(b) : 1e6 + b));
+  }
+  return byNum;
+}
+function renderSortSeg() {
+  for (const [k, label] of Object.entries(SORTS)) {
+    $(`sort-${k}`).textContent = label;
+    $(`sort-${k}`).setAttribute('aria-pressed', String(k === sortMode()));
+  }
+  $('roundEdit').hidden = sortMode() !== 'round';
+}
+for (const k of Object.keys(SORTS)) {
+  $(`sort-${k}`).onclick = () => {
+    writeLS(LS_SORT, k);
+    if (k === 'round' && !readLS(LS_ROUND, []).length) { renderHome(); openRoundOrder(); return; }
+    renderHome();
+  };
+}
+
+// The rounding order editor: drag a bed by its handle, or use ↑ ↓.
+let roundList = [];
+function openRoundOrder() {
+  roundList = orderBeds(viewBeds(), 'round');
+  renderRoundOrder();
+  $('roundSheet').hidden = false;
+}
+function renderRoundOrder() {
+  const ul = $('roundList');
+  ul.innerHTML = '';
+  roundList.forEach((bed, i) => {
+    const li = document.createElement('li');
+    li.className = 'roundRow';
+    li.dataset.bed = bed;
+    const h = document.createElement('span');
+    h.className = 'handle';
+    h.textContent = '≡';
+    h.setAttribute('aria-hidden', 'true');
+    const t = document.createElement('span');
+    t.className = 'roundName';
+    const acu = acuityOf(bed);
+    const name = bedLineOf(bed).replace(/^\D*\d+\s*/, '').split(/\s{2,}|,\s*\d/)[0];
+    t.textContent = `${bed}  ${name}`;
+    if (acu) { const a = document.createElement('span'); a.className = `acuDot acu${acu}`; a.title = `Acuity ${ACU[acu]}`; t.prepend(a); }
+    const up = button('↑'), down = button('↓');
+    up.setAttribute('aria-label', `Move bed ${bed} up`);
+    down.setAttribute('aria-label', `Move bed ${bed} down`);
+    up.disabled = i === 0;
+    down.disabled = i === roundList.length - 1;
+    up.onclick = () => { roundList.splice(i - 1, 0, roundList.splice(i, 1)[0]); renderRoundOrder(); };
+    down.onclick = () => { roundList.splice(i + 1, 0, roundList.splice(i, 1)[0]); renderRoundOrder(); };
+    li.append(h, t, up, down);
+    dragRow(h, li);
+    ul.append(li);
+  });
+}
+function dragRow(handle, li) {
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    li.classList.add('dragging');
+    const move = (ev) => {
+      const rows = [...$('roundList').children];
+      const over = rows.find((r) => r !== li && ev.clientY >= r.getBoundingClientRect().top && ev.clientY <= r.getBoundingClientRect().bottom);
+      if (!over) return;
+      const below = rows.indexOf(over) > rows.indexOf(li);
+      over.parentNode.insertBefore(li, below ? over.nextSibling : over);
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      roundList = [...$('roundList').children].map((r) => Number(r.dataset.bed));
+      renderRoundOrder();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+}
+$('roundEdit').onclick = openRoundOrder;
+$('roundAcuity').onclick = () => { roundList = orderBeds(roundList, 'acuity'); renderRoundOrder(); };
+$('roundReset').onclick = () => { roundList = orderBeds(roundList, 'bed'); renderRoundOrder(); };
+$('roundCancel').onclick = () => { $('roundSheet').hidden = true; };
+$('roundSave').onclick = () => {
+  // Beds outside this view keep their places after the ones edited here.
+  const rest = readLS(LS_ROUND, []).filter((b) => !roundList.includes(b));
+  writeLS(LS_ROUND, [...roundList, ...rest]);
+  writeLS(LS_SORT, 'round');
+  $('roundSheet').hidden = true;
+  renderHome();
+};
+function renderAcuity() {
+  const acu = acuityOf(currentBed);
+  $('acuText').textContent = acu ? `● ${ACU[acu]}` : 'Acuity';
+  $('acuSel').setAttribute('aria-label', acu ? `Acuity: ${ACU[acu]}` : 'Acuity');
+  $('acuBtn').className = `metaBtn${acu ? ` acuBtn acu${acu}` : ' unset'}`;
+  $('acuSel').value = acu ? String(acu) : '';
+}
+$('acuSel').onchange = () => { setAcuity(currentBed, Number($('acuSel').value) || null); renderAcuity(); };
+for (const n of [1, 2, 3]) {
+  $(`menuAcu${n}`).onclick = () => { setAcuity(menuBed, acuityOf(menuBed) === n ? null : n); closeBedMenu(); renderHome(); };
+}
+
+// ---------- tasks ----------
+// A per-patient to-do list that carries over from shift to shift until ticked off. Kept with
+// the exam (phone only, per patient, dropped when a new patient is admitted). A ticked task
+// stays, struck through, until 6 hours after the end of the shift it was ticked in.
+const tasksFor = (bed) => ((examFor(bed) || {}).tasks || []).filter((t) => !t.done || isLive(t.done));
+const openTasks = (bed) => tasksFor(bed).filter((t) => !t.done);
+function setTasks(bed, tasks) { setExam(bed, { tasks: tasks.filter((t) => !t.done || isLive(t.done)) }); }
+function renderTasks() {
+  const ts = tasksFor(currentBed);
+  const open = ts.filter((t) => !t.done).length;
+  $('taskLabel').textContent = open ? `Tasks (${open} open)` : 'Tasks';
+  const ul = $('taskList');
+  ul.innerHTML = '';
+  for (const t of ts) {
+    const li = document.createElement('li');
+    li.className = 'task' + (t.done ? ' done' : '');
+    const lab = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!t.done;
+    cb.onchange = () => {
+      setTasks(currentBed, tasksFor(currentBed).map((x) => (x.id === t.id ? { ...x, done: cb.checked ? clockTag() : null } : x)));
+      renderTasks();
+    };
+    const span = document.createElement('span');
+    span.textContent = t.text;
+    lab.append(cb, span);
+    const del = button('×', 'link small');
+    del.setAttribute('aria-label', `Delete task: ${t.text}`);
+    del.onclick = () => { setTasks(currentBed, tasksFor(currentBed).filter((x) => x.id !== t.id)); renderTasks(); };
+    li.append(lab, del);
+    ul.append(li);
+  }
+}
+$('taskAdd').onclick = () => {
+  const text = $('taskText').value.trim();
+  if (!text) { $('taskText').focus(); return; }
+  setTasks(currentBed, [...tasksFor(currentBed), { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, done: null, at: Date.now() }]);
+  $('taskText').value = '';
+  renderTasks();
+};
+$('taskText').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('taskAdd').click(); } };
+
+// ---------- move patient ----------
+// Phone-only things for the patient (marks, checklist, exam, drains, acuity, tasks,
+// reminders, the unsent draft) follow them from bed `from` to bed `to`; anything left at
+// `to` from an earlier patient is dropped.
+function movePhoneData(from, to) {
+  const mv = (o) => { if (from in o) o[to] = o[from]; else delete o[to]; delete o[from]; return o; };
+  for (const k of [LS_SEEN, LS_EMPTY, LS_PENDED, LS_SIGNED, LS_CHECKS, LS_EXAM]) writeLS(k, mv(readLS(k, {})));
+  writeRems(readRems().filter((r) => r.bed !== to).map((r) => (r.bed === from ? { ...r, bed: to } : r)));
+  mv(S.drafts);
+  save();
+}
+function movePatient(from) {
+  const b = S.scan.beds.find((x) => x.bed === from);
+  if (!b) return;
+  const prev = paraText(b.para);
+  const ans = prompt(`Move the patient in bed ${from} to which bed?\n\n${prev}`);
+  if (ans == null || !ans.trim()) return;
+  const to = Number(ans.trim());
+  if (!Number.isInteger(to) || to < 1 || to > 999) { alert('Enter a bed number from 1 to 999.'); return; }
+  if (to === from) return;
+  if (S.scan.beds.some((x) => x.bed === to)) { alert(`Bed ${to} already has a patient. Move or discharge them first.`); return; }
+  const line = prev.replace(/\d{1,3}/, String(to));
+  const n = blockLines(S.scan, from).length;
+  if (!confirm(`Move to bed ${to}?\n\nThe bed line becomes:\n${line}\n\nIt and the ${n} line${n === 1 ? '' : 's'} under it go to bed ${to}'s place in the document, and bed ${from} is left open. Marks, checklist, exam, drains, acuity, tasks and reminders move too. Undo moves the patient back.`)) return;
+  doOp({ kind: 'move', bed: from, to, prev, line });
+  if (!S.scan.beds.some((x) => x.bed === to)) {
+    revertOp(S, S.ops.pop(), S.undos.pop());
+    changed();
+    alert(`Bed ${to} could not be placed in order. Check the bed numbers in the document.`);
+    return;
+  }
+  movePhoneData(from, to);
+  // The rounding order keeps its places by bed; the new bed takes the old one's place if it had none.
+  const order = readLS(LS_ROUND, []);
+  if (order.includes(from) && !order.includes(to)) writeLS(LS_ROUND, order.map((x) => (x === from ? to : x)));
+  if (!$('bed').hidden) openBed(to); else renderHome();
+  toast(`Moved bed ${from} to bed ${to}`);
+}
+$('menuMove').onclick = () => { const b = menuBed; closeBedMenu(); movePatient(b); };
+$('moveBed').onclick = () => movePatient(currentBed);
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

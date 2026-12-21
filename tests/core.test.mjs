@@ -8,7 +8,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
   blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, removeBed, resolveOp, insertBed,
-  dischargeBed, restoreBed, docModified,
+  dischargeBed, restoreBed, docModified, moveBed, unmoveBed,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
@@ -434,6 +434,44 @@ test('discharge then admit puts the new patient in the same bed, in order', asyn
   assert.equal(scan.beds[i + 1].bed, 37);
   assert.deepEqual(blockLines(scan, 36), []);
   assertValid(doc);
+});
+
+test('moveBed moves the patient and every line to the new bed, in order, and undoes exactly', async () => {
+  const { doc } = await load();
+  const before = xmlOf(doc);
+  // Into the gap (44) from: the bed above, bulleted lines, no body, the table, the text box,
+  // the bed below; the first bed to a new first bed; the last bed to a new last bed.
+  for (const [from, to] of [[43, 44], [41, 44], [47, 44], [50, 44], [60, 44], [45, 44], [31, 30], [72, 73], [36, 73]]) {
+    const scan = detectBeds(doc, new Set([30, 73]));
+    const lines = blockLines(scan, from).map((l) => l.text);
+    const line = paraText(scan.beds.find((b) => b.bed === from).para).replace(/\d+/, String(to));
+    const others = scan.beds.filter((b) => b.bed !== from).map((b) => [b.bed, paraText(b.para)]);
+    const rec = moveBed(doc, scan, from, to, line);
+    const after = detectBeds(doc, new Set([30, 73]));
+    const nums = bedNums(after);
+    assert.deepEqual(nums, [...nums].sort((a, b) => a - b), `${from}->${to} in order`);
+    assert.deepEqual(nums, bedNums(scan).filter((n) => n !== from).concat(to).sort((a, b) => a - b), `${from}->${to}`);
+    assert.equal(paraText(after.beds.find((b) => b.bed === to).para), line);
+    assert.deepEqual(blockLines(after, to).map((l) => l.text), lines, `${from}->${to} lines`);
+    assert.deepEqual(after.beds.filter((b) => b.bed !== to).map((b) => [b.bed, paraText(b.para)]), others);
+    for (const t of lines) assert.equal(after.texts.filter((x) => x === t).length, scan.texts.filter((x) => x === t).length, `${from}->${to} copied once: ${t}`);
+    assertValid(doc);
+    unmoveBed(rec);
+    assert.equal(xmlOf(doc), before, `undo of ${from}->${to}`);
+  }
+});
+
+test('resolveOp: a move onto a newer copy', async () => {
+  const { doc } = await load();
+  const scan = detectBeds(doc);
+  const prev = paraText(scan.beds.find((b) => b.bed === 43).para);
+  const op = { kind: 'move', bed: 43, to: 44, prev, line: prev.replace('43', '44') };
+  assert.equal(resolveOp(scan, op).status, 'apply');
+  moveBed(doc, scan, 43, 44, op.line);
+  assert.equal(resolveOp(detectBeds(doc), op).status, 'present');
+  const { doc: d2 } = await load();
+  insertBed(d2, detectBeds(d2), 44, '44 Someone, Else 50M');
+  assert.equal(resolveOp(detectBeds(d2), op).status, 'failed');
 });
 
 test('resolveOp: a line change never lands under a different patient', async () => {
