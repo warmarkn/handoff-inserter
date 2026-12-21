@@ -377,6 +377,11 @@ header .metaBtn { flex-shrink: 0; }
 .syncVideo { display: block; width: 100%; max-height: 50vh; background: #000; border-radius: 10px; object-fit: contain; }
 .syncStatus { font-weight: 600; margin: 10px 0; }
 .syncCodeIn { font: 600 22px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 2px; text-transform: uppercase; width: 100%; margin: 4px 0 10px; }
+
+/* review: notes typed but never inserted */
+.reviewDrafts .todo-warn { margin: 0 0 8px; }
+.reviewDrafts ul { list-style: none; margin: 0 0 10px; padding: 0; }
+.reviewDrafts li { padding: 6px 0; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -616,6 +621,11 @@ header .metaBtn { flex-shrink: 0; }
     <button class="link" id="reviewBack">‹ Beds</button>
     <h1>Review changes</h1>
   </header>
+  <div class="card reviewDrafts" id="reviewDrafts" hidden>
+    <p class="todo-warn" id="reviewDraftsText"></p>
+    <ul id="reviewDraftList"></ul>
+    <button id="reviewInsertAll" class="big primary">Insert these notes</button>
+  </div>
   <p class="todo-warn" id="reviewTodo" hidden></p>
   <p class="note" id="reviewDoc"></p>
   <p class="note" id="reviewEmpty" hidden>No changes yet.</p>
@@ -14646,6 +14656,14 @@ async function rebase(name, bytes) {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
     }
   });
+  // A typed note that was never inserted stays with its patient too.
+  s.drafts = { ...old.drafts };
+  for (const [bed, text] of Object.entries(old.drafts)) {
+    const lineIn = (x) => { const b = x.scan.beds.find((y) => y.bed === Number(bed)); return b ? paraText(b.para) : null; };
+    if (!text.trim() || lineIn(s) === lineIn(old)) continue;
+    delete s.drafts[bed];
+    failed.push(`bed ${bed} has a different patient line in the newer copy, so your typed note was not kept there: ${text.trim()}`);
+  }
   s.exported = s.ops.length === 0;
   s.unsavedSince = s.exported ? null : (old.unsavedSince || Date.now());
   S = s;
@@ -14770,6 +14788,16 @@ function addText(bed, text) {
   delete S.drafts[bed];
   return 'appended';
 }
+
+// Notes typed in a bed's box but never inserted: they are not in the document, so an export
+// would leave them out. Oldest bed number first; `inDoc` is false if the bed is gone.
+function pendingDrafts() {
+  const inDoc = new Set(S.scan.beds.map((b) => b.bed));
+  const open = new Set(openBeds());
+  return Object.entries(S.drafts).map(([bed, text]) => ({ bed: Number(bed), text: text.trim(), inDoc: inDoc.has(Number(bed)) }))
+    .filter((d) => d.text && !open.has(d.bed)).sort((a, b) => a.bed - b.bed);
+}
+const hasDraft = (bed) => !!(S.drafts[bed] || '').trim();
 
 function undoLast() {
   const op = S.ops.pop();
@@ -15046,6 +15074,8 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
+  const typed = pendingDrafts().length;
+  if (typed) $('summary').append(pill('todo', `${typed} typed, not inserted`));
   const drains = beds.filter((b) => drainLabel(examFor(b))).length;
   if (drains) $('summary').append(pill('drain', `${drains} with a drain`));
   const tasks = beds.reduce((n, b) => n + openTasks(b).length, 0);
@@ -15136,10 +15166,12 @@ function renderHome() {
       eye.textContent = 'seen';
       btn.append(eye);
     }
-    if (st !== 'todo') {
+    const typedB = hasDraft(b);
+    if (typedB) btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, note typed but not inserted`);
+    if (st !== 'todo' || typedB) {
       const m = document.createElement('span');
       m.className = 'mark';
-      m.textContent = st === 'empty' ? 'empty' : n > 1 ? `✓${n}` : '✓';
+      m.textContent = `${typedB ? '✎' : ''}${st === 'todo' ? '' : st === 'empty' ? 'empty' : n > 1 ? `✓${n}` : '✓'}`;
       btn.append(m);
     }
     longPress(btn, () => openBedMenu(b));
@@ -15170,7 +15202,7 @@ function renderHome() {
   const last = S.ops[S.ops.length - 1];
   $('undo').disabled = !last;
   $('undo').textContent = last ? `Undo (bed ${last.kind === 'move' ? `${last.bed}→${last.to}` : last.bed})` : 'Undo';
-  $('export').disabled = !S.ops.length;
+  $('export').disabled = !S.ops.length && !typed;
   show('home');
 }
 
@@ -15252,6 +15284,19 @@ async function resumeSaved(saved) {
 }
 
 // ---------- UI: bed ----------
+// The summary, problem and line editors on the bed screen aren't kept as drafts. Ask before
+// leaving the bed with something typed in one that was never saved. True if it's fine to go.
+function okToLeave() {
+  const open = [];
+  if ($('probText').value.trim()) open.push(['new problem', $('probText').value]);
+  if (!$('summaryEditor').hidden && summaryLine && $('summaryInput').value.trim() !== summaryLine.text.trim()) open.push(['summary', $('summaryInput').value]);
+  for (const [name, box] of [['problem', 'problems'], ['line', 'block']]) {
+    const ta = $(box).querySelector('textarea');
+    if (ta && ta.value.trim() !== ta.defaultValue.trim()) open.push([name, ta.value]);
+  }
+  return !open.length || confirm(`Not saved yet, so not in the document:\n\n${open.map(([n, v]) => `Edited ${n}: ${v.trim()}`.replace('Edited new problem', 'New problem')).join('\n')}\n\nLeave bed ${currentBed} without saving?`);
+}
+
 function openBed(bed) {
   currentBed = bed;
   editing = null;
@@ -15410,6 +15455,7 @@ function problemEditor(l) {
   box.className = 'editor';
   const ta = document.createElement('textarea');
   ta.className = 'editText';
+  ta.defaultValue = l.body.trim();
   ta.value = probEdit.body;
   ta.setAttribute('autocapitalize', 'sentences');
   ta.setAttribute('aria-label', 'Problem');
@@ -15583,6 +15629,7 @@ function editor(l) {
   }
   const ta = document.createElement('textarea');
   ta.className = 'editText';
+  ta.defaultValue = m ? m[2] : l.text;
   ta.value = editing.body;
   ta.setAttribute('autocapitalize', 'sentences');
   const save = button('Save', 'primary');
@@ -15674,6 +15721,28 @@ function openReview() {
     if (!byBed.has(k)) byBed.set(k, []);
     byBed.get(k).push(op);
   }
+  const typed = pendingDrafts();
+  const canInsert = typed.filter((d) => d.inDoc);
+  $('reviewDrafts').hidden = !typed.length;
+  $('reviewDraftsText').textContent = 'Typed but not inserted, so not in the document yet:';
+  $('reviewDraftList').replaceChildren(...typed.map((d) => {
+    const li = document.createElement('li');
+    if (d.inDoc) {
+      const b = button(`Bed ${d.bed} ›`, 'link');
+      b.onclick = () => openBed(d.bed);
+      const who = document.createElement('div');
+      who.className = 'note';
+      who.textContent = bedLineOf(d.bed);
+      li.append(b, who);
+    } else li.append(`Bed ${d.bed} (not in this document)`);
+    const t = document.createElement('div');
+    t.className = 'now';
+    t.textContent = d.text;
+    li.append(t);
+    return li;
+  }));
+  $('reviewInsertAll').hidden = !canInsert.length;
+  $('reviewInsertAll').textContent = canInsert.length === 1 ? 'Insert this note' : `Insert these ${canInsert.length} notes`;
   $('reviewEmpty').hidden = byBed.size > 0;
   for (const bed of [...byBed.keys()].sort((a, b) => a - b)) {
     const card = document.createElement('div');
@@ -15714,10 +15783,17 @@ function openReview() {
   $('reviewTodo').hidden = !todo.length;
   $('reviewTodo').textContent = `Not updated yet${view() === 'nights' ? '' : ` (${VIEWS[view()].label})`}: ${todo.join(', ')}`;
   // Export replaces the whole file: anything saved to it since this copy was loaded is lost.
-  $('reviewSave').hidden = !S.od;
-  $('reviewExport').className = S.od ? 'big' : 'big primary';
-  $('reviewExport').textContent = S.od ? 'Share a copy instead' : 'Export';
-  $('reviewWordHint').hidden = !!S.od;
+  const without = typed.length ? ' without them' : '';
+  $('reviewSave').hidden = !S.od || !S.ops.length;
+  $('reviewSave').className = typed.length ? 'big' : 'big primary';
+  $('reviewSave').textContent = `Save to OneDrive${without}`;
+  $('reviewExport').hidden = !S.ops.length;
+  $('reviewExport').className = S.od || typed.length ? 'big' : 'big primary';
+  $('reviewExport').textContent = S.od ? 'Share a copy instead' : `Export${without}`;
+  $('reviewWordHint').hidden = !!S.od || !S.ops.length;
+  $('reviewWordHint').textContent = savesInPlace()
+    ? 'Then choose the handoff file itself and answer Yes to replace it. Close it in Word first, or Windows will not let it be replaced.'
+    : 'Then choose Word in the share sheet. In Word tap ⋯ → Save a Copy, pick the handoff\'s OneDrive folder, keep the name and choose Replace.';
   $('reviewDoc').textContent = S.od
     ? `Save replaces ${S.name} in OneDrive. If someone else changed it there since you opened it, Handoff stops and offers to load their version first, so nothing of theirs is lost.`
     : `${S.modified ? `This copy of the handoff was last saved ${when(S.modified)}. ` : ''}`
@@ -15726,33 +15802,83 @@ function openReview() {
 }
 
 // ---------- export ----------
+// Chrome and Edge on a computer can't share a .docx, though canShare says they can (share()
+// is refused), and a download never replaces the handoff: it becomes "name (1).docx" in
+// Downloads. They can write over a file the user picks, so that comes first. iOS has no picker.
+const savesInPlace = () => typeof window.showSaveFilePicker === 'function';
+
+// Marks the session saved, unless something was changed while the save was running.
+function markSaved(rev) {
+  if (S.rev !== rev) return;
+  S.exported = true;
+  S.unsavedSince = null;
+}
+
+// Returns false if this browser won't save in place, so the caller can download instead.
+async function saveInPlace(name, rev) {
+  let handle;
+  try {
+    handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Word document', accept: { [DOCX_MIME]: ['.docx'] } }] });
+  } catch (e) {
+    if (e.name === 'AbortError') return true;
+    console.warn('save window', e);
+    return false;
+  }
+  try {
+    const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
+    const w = await handle.createWritable();
+    await w.write(blob);
+    await w.close();
+  } catch (e) {
+    console.warn('save', e);
+    if (e.name === 'NotAllowedError') return false; // blocked by the user or by IT policy
+    alert(`${handle.name} was not saved. If it is open in Word, close it there and tap Export again.\n\n${e.message || e}`);
+    return true;
+  }
+  markSaved(rev);
+  save();
+  renderHome();
+  toast(`Saved ${handle.name}. Open it in Word and check it before relying on it.`);
+  return true;
+}
+
+function downloadDoc(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+let shareRefused = null; // the `rev` whose share was refused once
 async function exportDoc() {
+  const rev = S.rev;
+  if (savesInPlace() && await saveInPlace(S.name, rev)) return;
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
   // Same name as the file that was opened, so saving it back over the original replaces it.
   const name = S.name;
   const file = new File([blob], name, { type: DOCX_MIME });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  let shared = false;
+  // Refused once can mean the tap was too long ago (iOS); refused again means it never will.
+  if (!savesInPlace() && shareRefused !== rev && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
+      shared = true;
     } catch (e) {
       if (e.name === 'AbortError') return;
-      if (e.name === 'NotAllowedError') { S.blob = blob; toast('Ready. Tap Export again.'); return; }
+      if (e.name === 'NotAllowedError') { S.blob = blob; shareRefused = rev; toast('Ready. Tap Export again.'); return; }
       throw e;
     }
-  } else {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  }
-  S.exported = true;
-  S.unsavedSince = null;
+  } else downloadDoc(blob, name);
+  shareRefused = null;
+  markSaved(rev);
   save();
   renderHome();
-  toast(`Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`);
+  toast(shared
+    ? `Exported ${name}. In Word: ⋯ → Save a Copy → same folder and name → Replace. Check it before relying on it.`
+    : `Downloaded a separate copy of ${name}. The original has not changed: open the newest copy in Downloads and save it over the original.`);
 }
 
 // ---------- helpers ----------
@@ -15857,7 +15983,9 @@ async function refreshOd() {
 }
 
 async function saveOd() {
+  const rev = S.rev;
   const blob = S.blob || await buildDocx(S.zip, S.doc, env, 'blob');
+  const label = $('reviewSave').textContent;
   $('reviewSave').disabled = true;
   $('reviewSave').textContent = 'Saving…';
   let res;
@@ -15865,7 +15993,7 @@ async function saveOd() {
     res = await OD.replace(S.od, blob);
   } finally {
     $('reviewSave').disabled = false;
-    $('reviewSave').textContent = 'Save to OneDrive';
+    $('reviewSave').textContent = label;
   }
   if (res.conflict) {
     const c = res.conflict;
@@ -15891,8 +16019,7 @@ async function saveOd() {
     return;
   }
   S.od = res.info;
-  S.exported = true;
-  S.unsavedSince = null;
+  markSaved(rev);
   save();
   renderHome();
   toast(`Saved. ${S.name} in OneDrive now has your changes.`);
@@ -16027,8 +16154,14 @@ $('undo').onclick = () => { undoLast(); renderHome(); };
 $('export').onclick = () => openReview();
 $('reviewExport').onclick = () => run(exportDoc);
 $('reviewBack').onclick = () => renderHome();
+$('reviewInsertAll').onclick = () => {
+  const typed = pendingDrafts().filter((d) => d.inDoc);
+  for (const d of typed) addText(d.bed, d.text);
+  openReview();
+  toast(`Inserted ${typed.length} note${typed.length === 1 ? '' : 's'}. Now save or export.`);
+};
 
-$('back').onclick = () => renderHome();
+$('back').onclick = () => { if (okToLeave()) renderHome(); };
 $('text').oninput = () => {
   const v = $('text').value;
   if (v.trim()) S.drafts[currentBed] = v; else delete S.drafts[currentBed];
@@ -16041,21 +16174,21 @@ function insertCurrent() {
   return addText(currentBed, text);
 }
 $('insert').onclick = () => {
-  if (!insertCurrent()) return;
+  if (!okToLeave() || !insertCurrent()) return;
   toast(`Added to bed ${currentBed}`);
   renderHome();
 };
 // Insert, then straight on to the next bed that still needs an entry.
 $('insertNext').onclick = () => {
   const from = currentBed;
-  if (!insertCurrent()) return;
+  if (!okToLeave() || !insertCurrent()) return;
   const next = nextTodo(from);
   if (next === null) { renderHome(); toast(`Added to bed ${from}. Every bed is done.`); return; }
   openBed(next);
   toast(`Added to bed ${from}`);
 };
-$('bedPrev').onclick = () => { const b = adjacentBed(currentBed, -1); if (b !== null) openBed(b); };
-$('bedNext').onclick = () => { const b = adjacentBed(currentBed, 1); if (b !== null) openBed(b); };
+$('bedPrev').onclick = () => { const b = adjacentBed(currentBed, -1); if (b !== null && okToLeave()) openBed(b); };
+$('bedNext').onclick = () => { const b = adjacentBed(currentBed, 1); if (b !== null && okToLeave()) openBed(b); };
 
 // Swipe left/right on the bed screen for the next/previous bed (not while in a text box).
 let swipe = null;
@@ -16070,7 +16203,7 @@ $('bed').addEventListener('touchend', (e) => {
   swipe = null;
   if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) / 2) return;
   const b = adjacentBed(currentBed, dx < 0 ? 1 : -1);
-  if (b !== null) openBed(b);
+  if (b !== null && okToLeave()) openBed(b);
 });
 
 $('emptyToggle').onclick = () => {
@@ -16176,9 +16309,9 @@ function renderUnsaved() {
   const late = Date.now() - since >= UNSAVED_LATE_MIN * 60000 || nearShiftEnd();
   $('unsavedBar').classList.toggle('late', late);
   $('unsavedText').textContent = `Changes not saved since ${hhmm(since)} (${ago(Date.now() - since)}).${nearShiftEnd() ? ' Shift ends soon.' : ''}`;
-  $('unsavedSave').textContent = S.od ? 'Save to OneDrive' : 'Review & export';
+  $('unsavedSave').textContent = S.od && !pendingDrafts().length ? 'Save to OneDrive' : S.od ? 'Review & save' : 'Review & export';
 }
-$('unsavedSave').onclick = () => (S.od ? run(() => withOd('save', saveOd)) : openReview());
+$('unsavedSave').onclick = () => (S.od && !pendingDrafts().length ? run(() => withOd('save', saveOd)) : openReview());
 
 // ---------- reminders ----------
 // Per-patient reminders ("Recheck lactate" at 14:00), kept on the phone. Due ones are listed
