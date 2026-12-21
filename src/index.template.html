@@ -82,6 +82,7 @@
         <button id="odOpenOther">Open from OneDrive</button>
         <button id="openOther">Open another</button>
         <button id="pasteOther">Paste from Word</button>
+        <button id="syncOpen">Sync with phone or laptop</button>
         <button id="clearAll">Clear all</button>
         <button id="odSettings2" class="link">OneDrive setup</button>
       </div>
@@ -254,6 +255,41 @@
   <button id="reviewSave" class="big primary" hidden>Save to OneDrive</button>
   <button id="reviewExport" class="big primary">Export</button>
   <p class="note" id="reviewWordHint">Then choose Word in the share sheet. In Word tap ⋯ → Save a Copy, pick the handoff's OneDrive folder, keep the name and choose Replace.</p>
+</section>
+
+<section id="syncScreen" class="screen" hidden>
+  <header>
+    <button class="link" id="syncBack">‹ Beds</button>
+    <h1>Sync with phone or laptop</h1>
+  </header>
+  <div id="syncChoose">
+    <p class="note">Brings your notes and phone-only data (seen, pended and signed marks, checklist ticks, exam and drains, tasks, acuity, rounding order, reminders) from one device to the other. Nothing goes over the internet: one device shows QR codes, the other reads them with its camera.</p>
+    <button id="syncSend" class="big primary">Send from this device</button>
+    <button id="syncRecv" class="big">Receive on this device</button>
+    <p class="note">Open the same handoff on both devices first. Receiving adds the other device's changes to yours: lines you wrote here stay, and for marks, exam, tasks and the rest the newer change wins.</p>
+  </div>
+  <div id="syncSendPanel" hidden>
+    <div class="card syncCodeCard">
+      <p class="note">On the other device tap <b>Sync with phone or laptop</b> → <b>Receive on this device</b>, then type this code there:</p>
+      <p class="syncCode" id="syncCode"></p>
+    </div>
+    <canvas id="syncQr" class="syncQr" aria-label="Sync QR code"></canvas>
+    <div class="syncRow">
+      <span id="syncFrameNo" class="note"></span>
+      <button id="syncPause">Pause</button>
+      <button id="syncStep" hidden>Next code ›</button>
+    </div>
+    <p class="note" id="syncSendNote"></p>
+    <p class="note">Turn the screen brightness up and hold it 20–40 cm from the camera. The codes repeat until the other device has them all. The code above is never in the QR codes, so a photo of this screen can't be read without it.</p>
+  </div>
+  <div id="syncRecvPanel" hidden>
+    <video id="syncVideo" class="syncVideo" playsinline muted autoplay></video>
+    <p class="syncStatus" id="syncStatus" role="status"></p>
+    <label class="note" for="syncCodeIn">Code shown on the other device</label>
+    <input id="syncCodeIn" class="syncCodeIn" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" maxlength="12" placeholder="ABCD-EFGH">
+    <p class="error" id="syncError" hidden></p>
+    <button id="syncMerge" class="big primary" disabled>Merge into this device</button>
+  </div>
 </section>
 
 <section id="odScreen" class="screen" hidden>

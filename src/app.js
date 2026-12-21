@@ -5,6 +5,8 @@ import {
 } from './core.js';
 import { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines, imagingLines, saveExam } from './tag.js';
 import * as OD from './onedrive.js';
+import * as SYNC from './sync.js';
+/* global qrcode, jsQR */
 /* global JSZip */
 
 const env = { DOMParser, XMLSerializer };
@@ -27,6 +29,8 @@ let S = null;
 let currentBed = null;
 let editing = null; // { index, body } while a line on the bed screen is being edited
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
+let syncSend = null; // sending by QR code: { frames, i, timer, paused }
+let syncRecv = null; // receiving: { stream, timer, detector, collector }
 let summaryLine = null; // the bed's summary line ({ index, text }) shown on the bed screen
 
 // Bed numbers outside 31–72 that the user added. Kept on the phone (numbers only, no PHI)
@@ -372,8 +376,23 @@ const LS_EMPTY = 'handoff.empty', LS_PHRASES = 'handoff.phrases';
 function readLS(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }
-function writeLS(key, value) {
+function setLS(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('storage', e); }
+}
+// Phone-only data that Sync sends is stamped per bed (or per reminder) when it changes, so a
+// sync keeps whichever device changed it last. Stamps are only times, no patient data.
+const LS_STAMPS = 'handoff.syncStamps';
+function writeLS(key, value) {
+  if (SYNC.SYNC_KEYS[key]) {
+    const ch = SYNC.changedEntries(key, readLS(key, null), value);
+    if (ch.length) {
+      const st = SYNC.pruneStamps(readLS(LS_STAMPS, {}));
+      const now = Date.now();
+      for (const e of ch) st[SYNC.stampKey(key, e)] = now;
+      setLS(LS_STAMPS, st);
+    }
+  }
+  setLS(key, value);
 }
 // Marks are tagged with your shift (kept past the shift change, see baseShift).
 const clockTag = () => tagOf(baseShift());
@@ -499,6 +518,8 @@ function show(screen) {
   $('bed').hidden = screen !== 'bed';
   $('review').hidden = screen !== 'review';
   $('odScreen').hidden = screen !== 'od';
+  $('syncScreen').hidden = screen !== 'sync';
+  if (screen !== 'sync') stopSync();
   $('homeBar').hidden = screen !== 'home' || !S;
   window.scrollTo(0, 0);
 }
@@ -2035,6 +2056,270 @@ function movePatient(from) {
 }
 $('menuMove').onclick = () => { const b = menuBed; closeBedMenu(); movePatient(b); };
 $('moveBed').onclick = () => movePatient(currentBed);
+
+// ---------- sync with another device by QR code ----------
+// The sender shows its session (the document changes) and phone-only data as a loop of QR
+// codes, encrypted with a code shown on its screen. The receiver reads them with the camera,
+// takes the typed code, and merges: document changes go on top of its own (as Refresh from
+// Word does), phone-only data is merged per bed with the newer change winning.
+const FRAME_MS = 650;
+
+function syncPayload() {
+  const ls = {};
+  for (const k of Object.keys(SYNC.SYNC_KEYS)) {
+    const v = readLS(k, null);
+    if (v != null) ls[k] = v;
+  }
+  return {
+    v: 1, at: Date.now(), name: S.name, modified: S.modified ? S.modified.toISOString() : null,
+    ops: S.ops, drafts: S.drafts, ls, stamps: SYNC.pruneStamps(readLS(LS_STAMPS, {})),
+  };
+}
+
+function stopSync() {
+  if (syncSend) { clearInterval(syncSend.timer); syncSend = null; }
+  if (syncRecv) {
+    clearTimeout(syncRecv.timer);
+    if (syncRecv.stream) for (const t of syncRecv.stream.getTracks()) t.stop();
+    $('syncVideo').srcObject = null;
+    syncRecv = null;
+  }
+}
+
+function openSync() {
+  stopSync();
+  $('syncChoose').hidden = false;
+  $('syncSendPanel').hidden = true;
+  $('syncRecvPanel').hidden = true;
+  show('sync');
+}
+
+function drawQr(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text, 'Alphanumeric');
+  qr.make();
+  const n = qr.getModuleCount(), quiet = 4, total = n + quiet * 2;
+  const c = $('syncQr');
+  const cell = Math.max(2, Math.floor(Math.min(920, (c.clientWidth || 460) * (window.devicePixelRatio || 1)) / total));
+  c.width = c.height = cell * total;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) ctx.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell);
+}
+
+function showFrame() {
+  const s = syncSend;
+  drawQr(s.frames[s.i]);
+  $('syncFrameNo').textContent = `QR code ${s.i + 1} of ${s.frames.length}`;
+}
+
+async function startSend() {
+  stopSync();
+  const code = SYNC.randomCode();
+  const id = SYNC.randomCode().slice(0, 4);
+  const payload = syncPayload();
+  const text = await SYNC.seal(payload, code);
+  const frames = SYNC.makeFrames(text, id);
+  $('syncChoose').hidden = true;
+  $('syncSendPanel').hidden = false;
+  $('syncCode').textContent = SYNC.showCode(code);
+  const n = payload.ops.length;
+  $('syncSendNote').textContent = `Sending ${n} document change${n === 1 ? '' : 's'} and this device's marks, checklist, exam, tasks and reminders, as they are now (${hhmm(payload.at)}). Changes made after this need a new send.`;
+  syncSend = { frames, i: 0, paused: false, timer: null };
+  $('syncPause').textContent = 'Pause';
+  $('syncStep').hidden = true;
+  showFrame();
+  if (frames.length > 1) {
+    syncSend.timer = setInterval(() => {
+      if (!syncSend || syncSend.paused) return;
+      syncSend.i = (syncSend.i + 1) % syncSend.frames.length;
+      showFrame();
+    }, FRAME_MS);
+  } else {
+    $('syncPause').hidden = true;
+  }
+}
+$('syncPause').onclick = () => {
+  if (!syncSend) return;
+  syncSend.paused = !syncSend.paused;
+  $('syncPause').textContent = syncSend.paused ? 'Play' : 'Pause';
+  $('syncStep').hidden = !syncSend.paused;
+};
+$('syncStep').onclick = () => {
+  if (!syncSend) return;
+  syncSend.i = (syncSend.i + 1) % syncSend.frames.length;
+  showFrame();
+};
+
+function recvStatus() {
+  const c = syncRecv && syncRecv.collector;
+  let t;
+  if (!c || !c.count) t = 'Point the camera at the QR code on the other device.';
+  else if (c.done) t = `All ${c.count} QR code${c.count === 1 ? '' : 's'} read.${SYNC.codeOk(SYNC.normalizeCode($('syncCodeIn').value)) ? '' : ' Type the code shown on the other device.'}`;
+  else t = `Read ${c.got} of ${c.count} QR codes. Keep the camera on the screen (missing: ${c.missing().join(', ')}).`;
+  $('syncStatus').textContent = t;
+  $('syncMerge').disabled = !(c && c.done && SYNC.codeOk(SYNC.normalizeCode($('syncCodeIn').value)));
+}
+
+// One reading of a QR code (from the camera, or from tests).
+function onSyncCode(text) {
+  const r = syncRecv;
+  if (!r || r.collector.done) return;
+  if (!r.collector.add(text)) return;
+  if (r.collector.done) {
+    clearTimeout(r.timer);
+    if (r.stream) for (const t of r.stream.getTracks()) t.stop();
+    r.stream = null;
+    $('syncVideo').hidden = true;
+    if (navigator.vibrate) navigator.vibrate(80);
+  }
+  recvStatus();
+}
+
+const scanCanvas = document.createElement('canvas');
+async function scanTick() {
+  const r = syncRecv;
+  if (!r || !r.stream || r.collector.done) return;
+  const v = $('syncVideo');
+  try {
+    if (v.readyState >= 2 && v.videoWidth) {
+      if (r.detector) {
+        for (const c of await r.detector.detect(v)) onSyncCode(c.rawValue);
+      } else {
+        const scale = Math.min(1, 1000 / Math.max(v.videoWidth, v.videoHeight));
+        const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+        scanCanvas.width = w; scanCanvas.height = h;
+        const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(v, 0, 0, w, h);
+        const res = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+        if (res) onSyncCode(res.data);
+      }
+    }
+  } catch (e) { console.warn('scan', e); }
+  if (syncRecv === r && r.stream) r.timer = setTimeout(scanTick, 60);
+}
+
+async function startRecv() {
+  stopSync();
+  $('syncChoose').hidden = true;
+  $('syncRecvPanel').hidden = false;
+  $('syncError').hidden = true;
+  $('syncCodeIn').value = '';
+  $('syncVideo').hidden = false;
+  syncRecv = { stream: null, timer: null, detector: null, collector: new SYNC.FrameCollector() };
+  const r = syncRecv;
+  recvStatus();
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    if (syncRecv !== r) { for (const t of stream.getTracks()) t.stop(); return; }
+    r.stream = stream;
+    $('syncVideo').srcObject = stream;
+    await $('syncVideo').play().catch(() => {});
+    if ('BarcodeDetector' in window) {
+      try {
+        if ((await window.BarcodeDetector.getSupportedFormats()).includes('qr_code')) r.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch { r.detector = null; }
+    }
+    scanTick();
+  } catch (e) {
+    console.warn('camera', e);
+    $('syncVideo').hidden = true;
+    $('syncError').textContent = e && e.name === 'NotAllowedError'
+      ? 'Handoff is not allowed to use the camera. Allow it in the browser or iOS Settings, then tap Back and Receive again.'
+      : 'No camera could be opened on this device. Send from this device instead, and receive on the other one.';
+    $('syncError').hidden = false;
+  }
+}
+
+// Put the other device's changes into this session. Its document changes go on top of
+// ours: ones we already have are skipped, ones that no longer fit are listed.
+function mergeSync(p) {
+  const used = new Set();
+  const failed = [];
+  let applied = 0, present = 0;
+  (p.ops || []).forEach((op, i) => {
+    let r;
+    try { r = resolveOp(S.scan, op, used, p.ops.slice(i + 1)); } catch (e) { r = { status: 'failed', reason: e.message }; }
+    if (r.status === 'apply') {
+      try {
+        const rec = applyOp(S, r.op);
+        if (r.op.kind === 'add' || r.op.kind === 'bed') used.add(rec.node);
+        S.undos.push(rec);
+        S.ops.push(r.op);
+        applied++;
+      } catch (e) {
+        failed.push(`${e.message}: ${op.line || op.prev}`);
+      }
+    } else if (r.status === 'present') {
+      if (r.para && !op.summary) S.mine.add(r.para);
+      present++;
+    } else {
+      failed.push(`${r.reason}: ${op.line || op.prev}`);
+    }
+  });
+  for (const [bed, d] of Object.entries(p.drafts || {})) if (d && !S.drafts[bed]) S.drafts[bed] = d;
+  const m = SYNC.mergeData(
+    Object.fromEntries(Object.keys(SYNC.SYNC_KEYS).map((k) => [k, readLS(k, null)])),
+    readLS(LS_STAMPS, {}), p.ls || {}, p.stamps || {},
+  );
+  for (const [k, v] of Object.entries(m.values)) setLS(k, v);
+  setLS(LS_STAMPS, SYNC.pruneStamps(m.stamps));
+  if (applied) {
+    if (S.exported || !S.unsavedSince) S.unsavedSince = Date.now();
+    S.exported = false;
+    noteActivity();
+    changed();
+  } else {
+    save();
+  }
+  const parts = [`Synced from the other device: ${applied} document change${applied === 1 ? '' : 's'} added`];
+  if (present) parts.push(`${present} already here`);
+  parts.push(`${m.changed} phone-only item${m.changed === 1 ? '' : 's'} updated`);
+  const text = `${parts.join(', ')}.`;
+  if (failed.length) S.notice = { text: `${text} These could not be put in, so redo them by hand:`, items: failed };
+  toast(text);
+  return { applied, present, failed, phone: m.changed };
+}
+
+$('syncCodeIn').oninput = () => { $('syncError').hidden = true; recvStatus(); };
+$('syncCodeIn').onkeydown = (e) => { if (e.key === 'Enter' && !$('syncMerge').disabled) $('syncMerge').click(); };
+$('syncMerge').onclick = () => run(async () => {
+  const r = syncRecv;
+  if (!r || !r.collector.done) return;
+  const code = SYNC.normalizeCode($('syncCodeIn').value);
+  $('syncMerge').disabled = true;
+  $('syncStatus').textContent = 'Unlocking…';
+  let p;
+  try {
+    p = await SYNC.open(r.collector.text(), code);
+  } catch (e) {
+    $('syncError').textContent = e.message;
+    $('syncError').hidden = false;
+    recvStatus();
+    return;
+  }
+  const n = (p.ops || []).length;
+  const sentAt = hhmm(p.at || Date.now());
+  if (p.name && p.name !== S.name
+    && !confirm(`The other device has "${p.name}" open, but this one has "${S.name}".\n\nPut its changes into "${S.name}" anyway?`)) { recvStatus(); return; }
+  if (!confirm(`Merge from the other device (sent ${sentAt})?\n\nIt has ${n} document change${n === 1 ? '' : 's'} and its marks, checklist, exam, tasks and reminders. Changes already here are skipped. For marks and the rest, whichever device changed a bed last wins. Undo takes back the document changes one by one.`)) { recvStatus(); return; }
+  mergeSync(p);
+  stopSync();
+  show('home');
+  renderHome();
+});
+
+$('syncOpen').onclick = openSync;
+$('syncBack').onclick = () => { show('home'); renderHome(); };
+$('syncSend').onclick = () => run(startSend);
+$('syncRecv').onclick = () => run(startRecv);
+// Tests feed QR readings straight in.
+window.__handoffSync = { onSyncCode, frames: () => syncSend && syncSend.frames };
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
