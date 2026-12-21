@@ -1,6 +1,7 @@
 import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText, blockLines,
   replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, resolveOp, insertBed, removeBed, dischargeBed, restoreBed, docModified, moveBed, unmoveBed,
+  problemLines, problemText, insertProblem, editEntry,
   BED_MIN, BED_MAX, DOCX_MIME,
 } from './core.js';
 import { shiftFor, formatTag, makeTag, toISODate, fromISODate, prevShift, liveMarkTags, lineTag, recentLines, imagingLines, saveExam } from './tag.js';
@@ -14,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 
 // Session: original bytes + the ops replayed onto them, oldest first. An op is
 //   { kind: 'add', bed, line, bedLine }               new paragraph at the end of the block
+// Changes made in the Problems box also carry `problem: true` (summary edits: `summary: true`).
 //   { kind: 'edit', bed, index, prev, line, bedLine } replace paragraph `index` (in scan.paras)
 //   { kind: 'delete', bed, index, prev, bedLine }     remove paragraph `index`
 // bedLine is the patient's bed line when the change was made, so Refresh from Word never
@@ -31,6 +33,7 @@ let editing = null; // { index, body } while a line on the bed screen is being e
 let override = null; // { date: Date, letter } while backfilling; null = use the clock
 let syncSend = null; // sending by QR code: { frames, i, timer, paused }
 let syncRecv = null; // receiving: { stream, timer, detector, collector }
+let probEdit = null; // { para, body } while a line in the Problems box is being edited
 let summaryLine = null; // the bed's summary line ({ index, text }) shown on the bed screen
 
 // Bed numbers outside 31–72 that the user added. Kept on the phone (numbers only, no PHI)
@@ -153,7 +156,7 @@ async function rebase(name, bytes) {
       s.undos.push(rec);
       s.ops.push(r.op);
     } else if (r.status === 'present') {
-      if (r.para && !op.summary) s.mine.add(r.para);
+      if (r.para && isNote(op)) s.mine.add(r.para);
       present++;
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);
@@ -178,12 +181,16 @@ async function rebase(name, bytes) {
 
 const when = (d) => d.toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+// Changes to the summary or the problem list aren't a note for this shift: they don't mark
+// the bed updated.
+const isNote = (op) => !op.summary && !op.problem;
+
 function applyOp(s, op) {
   let rec;
   if (op.kind === 'add' || op.kind === 'bed') {
     if (op.kind === 'bed') rememberBed(op.bed);
-    const node = (op.kind === 'bed' ? insertBed : insertEntry)(s.doc, s.scan, op.bed, op.line);
-    s.mine.add(node);
+    const node = (op.kind === 'bed' ? insertBed : op.problem ? insertProblem : insertEntry)(s.doc, s.scan, op.bed, op.line);
+    if (isNote(op)) s.mine.add(node);
     rec = { node };
   } else if (op.kind === 'move') {
     rememberBed(op.to);
@@ -206,9 +213,8 @@ function applyOp(s, op) {
     if (!old || paraText(old) !== op.prev) throw new Error(`Saved edit to bed ${op.bed} no longer matches the document.`);
     const wasMine = s.mine.delete(old);
     if (op.kind === 'edit') {
-      rec = { ...replaceEntry(s.doc, old, op.line), wasMine };
-      // A summary edit isn't a note for this shift: the bed stays "not updated".
-      if (!op.summary) s.mine.add(rec.node);
+      rec = { ...(op.problem ? editEntry : replaceEntry)(s.doc, old, op.line), wasMine };
+      if (isNote(op) || (op.problem && wasMine)) s.mine.add(rec.node);
     } else {
       rec = { ...deleteEntry(old), wasMine };
     }
@@ -292,7 +298,7 @@ function undoLast() {
   if (op.kind === 'bed') { toast(`Undid admission to bed ${op.bed}`); return; }
   if (op.kind === 'discharge') { toast(`Put back bed ${op.bed}: ${op.line}`); return; }
   if (op.kind === 'move') { movePhoneData(op.to, op.bed); toast(`Moved the patient back to bed ${op.bed}`); return; }
-  const what = op.summary ? 'Put back summary' : { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
+  const what = op.summary ? 'Put back summary' : op.problem ? { add: 'Removed problem', edit: 'Reverted problem', delete: 'Restored problem' }[op.kind] : { add: 'Removed', edit: 'Reverted edit', delete: 'Restored line' }[op.kind];
   toast(`${what} in bed ${op.bed}: ${op.kind === 'add' ? op.line : op.prev}`);
 }
 
@@ -765,6 +771,9 @@ async function resumeSaved(saved) {
 function openBed(bed) {
   currentBed = bed;
   editing = null;
+  probEdit = null;
+  $('probText').value = '';
+  $('probAddRow').hidden = true;
   const b = S.scan.beds.find((x) => x.bed === bed);
   $('bedTitle').textContent = `Bed ${bed}`;
   $('bedLine').textContent = paraText(b.para);
@@ -838,16 +847,7 @@ function renderSummary() {
   $('summaryText').textContent = summary ? summary.text : '';
   $('summaryText').classList.remove('open');
   summaryLine = summary;
-  // Problems: every line in the block that starts with "//", shown under the summary.
-  // A shift tag before the "//" (a problem added from the app) is allowed.
-  const probs = lines.map((l) => /^\s*(?:\d{1,2}\/\d{1,2}[DN]\s+)?\/\/\s*(.*)$/.exec(l.text)).filter(Boolean);
-  $('problemsCard').hidden = !probs.length;
-  $('problems').innerHTML = '';
-  for (const m of probs) {
-    const li = document.createElement('li');
-    li.textContent = m[1] || '(blank)';
-    $('problems').append(li);
-  }
+  renderProblems();
   // Imaging: every sentence that mentions a CT or MR study, with the shift it was written in.
   const imgs = imagingLines(lines);
   $('imagingCard').hidden = !imgs.length;
@@ -884,6 +884,93 @@ function renderSummary() {
     list.append(li);
   }
 }
+
+// Problems: every line in the block that starts with "//", without the slashes. Each can be
+// edited or deleted, and a new one added; the document keeps them as "//" lines.
+function renderProblems() {
+  const list = $('problems');
+  list.innerHTML = '';
+  for (const l of problemLines(S.scan, currentBed)) {
+    const li = document.createElement('li');
+    if (probEdit && probEdit.para === l.para) {
+      li.className = 'open';
+      li.append(problemEditor(l));
+    } else {
+      const span = document.createElement('span');
+      span.className = 'text';
+      span.textContent = l.body.trim() || '(blank)';
+      const b = button('Edit', 'link small');
+      b.setAttribute('aria-label', `Edit problem: ${span.textContent}`);
+      b.onclick = () => {
+        probEdit = { para: l.para, body: l.body.trim() };
+        renderProblems();
+        const ta = list.querySelector('textarea');
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      };
+      li.append(span, b);
+    }
+    list.append(li);
+  }
+}
+
+// What was typed as a problem's text: slashes typed out of habit are dropped, and it stays one
+// line unless the document's line already has breaks in it.
+function problemBody(text, breaks = false) {
+  const t = text.trim().replace(/^\/\/\s*/, '');
+  return breaks ? t : t.replace(/\s*\n+\s*/g, ' ');
+}
+
+function problemEditor(l) {
+  const box = document.createElement('div');
+  box.className = 'editor';
+  const ta = document.createElement('textarea');
+  ta.className = 'editText';
+  ta.value = probEdit.body;
+  ta.setAttribute('autocapitalize', 'sentences');
+  ta.setAttribute('aria-label', 'Problem');
+  const save = button('Save', 'primary');
+  const del = button('Delete');
+  const cancel = button('Cancel');
+  const body = () => problemBody(ta.value, l.body.includes('\n'));
+  const sync = () => { save.disabled = !body() || body() === l.body.trim(); };
+  ta.oninput = () => { probEdit.body = ta.value; sync(); };
+  sync();
+  const change = (op, msg) => {
+    doOp({ ...op, problem: true, bed: currentBed, index: l.index, prev: l.text, bedLine: bedLineOf(currentBed) });
+    probEdit = null;
+    editing = null; // its line may have moved
+    toast(`${msg} for bed ${currentBed}`);
+    renderBed();
+  };
+  save.onclick = () => change({ kind: 'edit', line: `${l.prefix}${l.prefix.endsWith('/') && !l.body ? ' ' : ''}${body()}` }, 'Updated the problem');
+  del.onclick = () => {
+    if (confirm(`Delete this problem from bed ${currentBed}?\n\n${l.text}`)) change({ kind: 'delete' }, 'Deleted the problem');
+  };
+  cancel.onclick = () => { probEdit = null; renderProblems(); };
+  const row = document.createElement('div');
+  row.className = 'editRow';
+  row.append(save, del, cancel);
+  box.append(ta, row);
+  return box;
+}
+
+// The add box stays open, so several problems can be typed in a row.
+$('probNew').onclick = () => {
+  const row = $('probAddRow');
+  row.hidden = !row.hidden;
+  if (!row.hidden) $('probText').focus();
+};
+$('probAdd').onclick = () => {
+  const body = problemBody($('probText').value);
+  if (!body) { $('probText').focus(); return; }
+  doOp({ kind: 'add', problem: true, bed: currentBed, line: problemText(S.scan, currentBed, body), bedLine: bedLineOf(currentBed) });
+  $('probText').value = '';
+  editing = null;
+  toast(`Added a problem for bed ${currentBed}`);
+  renderBed();
+};
+$('probText').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('probAdd').click(); } };
 
 function renderChecks() {
   const items = checklist();
@@ -1117,7 +1204,7 @@ function openReview() {
       li.className = `op ${op.kind}`;
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = op.summary ? 'Edited summary' : op.kind === 'move' ? `Moved from bed ${op.bed}` : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
+      label.textContent = op.summary ? 'Edited summary' : op.problem ? { add: 'Added problem', edit: 'Edited problem', delete: 'Deleted problem' }[op.kind] : op.kind === 'move' ? `Moved from bed ${op.bed}` : { add: 'Added', edit: 'Edited', delete: 'Deleted', bed: 'Admitted', discharge: 'Discharged' }[op.kind];
       li.append(label);
       if (op.kind === 'edit' || op.kind === 'delete' || op.kind === 'discharge' || op.kind === 'move') {
         const was = document.createElement('div');
@@ -2188,7 +2275,9 @@ async function scanTick() {
       if (r.detector) {
         for (const c of await r.detector.detect(v)) onSyncCode(c.rawValue);
       } else {
-        const scale = Math.min(1, 1000 / Math.max(v.videoWidth, v.videoHeight));
+        // jsQR can miss a sharp code at one particular size, so alternate between two.
+        r.small = !r.small;
+        const scale = Math.min(1, (r.small ? 800 : 1000) / Math.max(v.videoWidth, v.videoHeight));
         const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
         scanCanvas.width = w; scanCanvas.height = h;
         const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
@@ -2256,7 +2345,7 @@ function mergeSync(p) {
         failed.push(`${e.message}: ${op.line || op.prev}`);
       }
     } else if (r.status === 'present') {
-      if (r.para && !op.summary) S.mine.add(r.para);
+      if (r.para && isNote(op)) S.mine.add(r.para);
       present++;
     } else {
       failed.push(`${r.reason}: ${op.line || op.prev}`);

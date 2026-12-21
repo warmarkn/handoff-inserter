@@ -9,6 +9,7 @@ import {
   openDocx, buildDocx, detectBeds, anchorFor, insertEntry, removeEntry, paraText,
   blockLines, replaceEntry, revertReplace, deleteEntry, restoreEntry, parseDocxPayload, removeBed, resolveOp, insertBed,
   dischargeBed, restoreBed, docModified, moveBed, unmoveBed,
+  parseProblem, problemLines, problemText, insertProblem, editEntry,
 } from '../src/core.js';
 
 const env = { DOMParser, XMLSerializer };
@@ -571,4 +572,114 @@ test('OneDrive sign-in uses the built-in app and the exact registered redirect U
   assert.equal(url.searchParams.get('redirect_uri'), 'https://warmarkn.github.io/handoff-inserter/');
   assert.match(url.searchParams.get('scope'), /Files\.ReadWrite/);
   assert.match(url.searchParams.get('scope'), /User\.Read/);
+});
+
+// Lines typed under a bed in Word, in order. `[text, bold]` pairs make runs.
+function typeLines(doc, bed, lines) {
+  for (const runs of lines) {
+    const p = insertEntry(doc, detectBeds(doc), bed, 'x');
+    const r = p.getElementsByTagNameNS(W, 'r')[0];
+    for (const [text, bold] of typeof runs === 'string' ? [[runs, false]] : runs) {
+      const c = r.cloneNode(true);
+      c.getElementsByTagNameNS(W, 't')[0].textContent = text;
+      if (bold) c.getElementsByTagNameNS(W, 'rPr')[0].appendChild(doc.createElementNS(W, 'w:b'));
+      p.insertBefore(c, r);
+    }
+    p.removeChild(r);
+  }
+}
+const texts = (doc, bed) => blockLines(detectBeds(doc), bed).map((l) => l.text);
+const runsOf = (p) => Array.from(p.getElementsByTagNameNS(W, 'r'))
+  .map((r) => [r.getElementsByTagNameNS(W, 't')[0].textContent, r.getElementsByTagNameNS(W, 'b').length > 0]).filter(([t]) => t);
+
+test('parseProblem keeps the slashes and tag as written', () => {
+  assert.deepEqual(parseProblem('// SAH'), { prefix: '// ', body: 'SAH' });
+  assert.deepEqual(parseProblem('//SAH HH3'), { prefix: '//', body: 'SAH HH3' });
+  assert.deepEqual(parseProblem('12/21D // Low Na'), { prefix: '12/21D // ', body: 'Low Na' });
+  assert.equal(parseProblem('see http://x'), null);
+});
+
+test('a new problem goes under the other problems, before dated notes, and looks like them', async () => {
+  const { doc } = await load();
+  typeLines(doc, 36, [[['//', false], ['SAH', true]], '- nimodipine', '12/20D Stable.']);
+  const scan = detectBeds(doc);
+  const line = problemText(scan, 36, 'Low Na');
+  assert.equal(line, '//Low Na');
+  const node = insertProblem(doc, scan, 36, line);
+  assert.deepEqual(texts(doc, 36), ['HPI: fake history for bed 36.', '//SAH', '- nimodipine', '//Low Na', '12/20D Stable.']);
+  removeEntry(node);
+  assert.deepEqual(texts(doc, 36), ['HPI: fake history for bed 36.', '//SAH', '- nimodipine', '12/20D Stable.']);
+});
+
+test('the first problem of a bed goes after the summary, or under the bed line, and is not bold', async () => {
+  const { doc } = await load();
+  typeLines(doc, 36, ['12/20D Stable.']);
+  assert.equal(problemText(detectBeds(doc), 36, 'SAH'), '// SAH');
+  insertProblem(doc, detectBeds(doc), 36, '// SAH');
+  assert.deepEqual(texts(doc, 36), ['HPI: fake history for bed 36.', '// SAH', '12/20D Stable.']);
+  // Bed 47 has no lines: the look comes from the nearest bed with a problem, not the bold bed line.
+  const p = insertProblem(doc, detectBeds(doc), 47, '// TBI');
+  assert.deepEqual(texts(doc, 47), ['// TBI']);
+  assert.deepEqual(runsOf(p), [['// TBI', false]]);
+  // Table row and text box beds too.
+  for (const b of [52, 60, 72]) {
+    insertProblem(doc, detectBeds(doc), b, '// ICH');
+    assert.deepEqual(problemLines(detectBeds(doc), b).map((l) => l.body), ['ICH']);
+  }
+});
+
+test('editEntry changes only the edited words and keeps formatting inside the line', async () => {
+  const { doc } = await load();
+  typeLines(doc, 36, [[['// ', false], ['SAH', true], [': HH3, coiled', false]]]);
+  const edit = (line) => {
+    const scan = detectBeds(doc);
+    const rec = editEntry(doc, problemLines(scan, 36)[0].para, line);
+    assert.equal(paraText(rec.node), line);
+    const runs = runsOf(rec.node);
+    revertReplace(rec);
+    assert.equal(texts(doc, 36).at(-1), '// SAH: HH3, coiled');
+    return runs;
+  };
+  assert.deepEqual(edit('// SAH: HH3, clipped'), [['// ', false], ['SAH', true], [': HH3, clipped', false]]);
+  assert.deepEqual(edit('// aSAH: HH3, coiled'), [['// ', false], ['aSAH', true], [': HH3, coiled', false]]);
+  assert.deepEqual(edit('// SAHs: HH3, coiled'), [['// ', false], ['SAHs', true], [': HH3, coiled', false]]);
+  assert.deepEqual(edit('// SAH'), [['// ', false], ['SAH', true]]);
+  assert.deepEqual(edit('// ICH'), [['// ', false], ['ICH', true]]);
+  assert.equal(edit('// SAH: HH3,\ncoiled').length > 0, true);
+});
+
+test('deleting the only paragraph of a table cell leaves the empty one Word needs', async () => {
+  const { doc } = await load();
+  const p = doc.createElementNS(W, 'w:p');
+  const tc = doc.createElementNS(W, 'w:tc');
+  tc.appendChild(p);
+  const rec = deleteEntry(p);
+  assert.equal(tc.childNodes.length, 1);
+  assert.notEqual(tc.firstChild, p);
+  restoreEntry(rec);
+  assert.equal(tc.childNodes.length, 1);
+  assert.equal(tc.firstChild, p);
+});
+
+test('resolveOp: a line added and then edited is not added again to a copy that has it', async () => {
+  const { doc } = await load();
+  const ops = [
+    { kind: 'add', problem: true, bed: 36, line: '// Low Na' },
+    { kind: 'edit', problem: true, bed: 36, index: 0, prev: '// Low Na', line: '// Hyponatremia' },
+    { kind: 'edit', problem: true, bed: 36, index: 0, prev: '// Hyponatremia', line: '// Hyponatremia, on 3%' },
+  ];
+  const run = () => {
+    const used = new Set();
+    return ops.map((op, i) => {
+      const r = resolveOp(detectBeds(doc), op, used, ops.slice(i + 1));
+      if (r.status === 'apply') {
+        if (op.kind === 'add') used.add(insertProblem(doc, detectBeds(doc), op.bed, op.line));
+        else { const s = detectBeds(doc); used.add(editEntry(doc, s.paras[r.op.index], op.line).node); }
+      }
+      return r.status;
+    });
+  };
+  assert.deepEqual(run(), ['apply', 'apply', 'apply']);
+  assert.deepEqual(run(), ['present', 'present', 'present']);
+  assert.deepEqual(problemLines(detectBeds(doc), 36).map((l) => l.body), ['Hyponatremia, on 3%']);
 });

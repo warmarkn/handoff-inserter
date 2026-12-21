@@ -66,6 +66,15 @@ let code, framePngs;
 try {
   const pa = await device(a, true);
   await addNote(pa, 40, 'Synced from phone.');
+  // A problem added and then edited in the Problems box.
+  await pa.$eval('#grid .bed[data-bed="43"]', (e) => e.click());
+  await pa.$eval('#probNew', (e) => e.click());
+  await pa.type('#probText', 'Low Na');
+  await pa.$eval('#probAdd', (e) => e.click());
+  await pa.$eval('#problems li button', (e) => e.click());
+  await pa.$eval('#problems textarea', (e) => { e.value = 'Hyponatremia'; e.dispatchEvent(new Event('input')); });
+  await pa.$eval('#problems .editRow button', (e) => e.click());
+  await pa.$eval('#back', (e) => e.click());
   // Phone-only marks, as the app writes them (stamps included): seen 41 and 42, then 42 cleared.
   await pa.evaluate(() => {
     const now = Date.now();
@@ -154,6 +163,7 @@ try {
   await pb.$eval('#syncMerge', (e) => e.click());
   await pb.waitForSelector('#home:not([hidden])');
   check((await blockText(pb, 40)).includes('Synced from phone.'), "phone's note is in the laptop's document");
+  check((await blockText(pb, 43)).includes('// Hyponatremia'), "phone's problem is in the laptop's document");
   check((await blockText(pb, 50)).includes('Laptop note stays.'), "laptop's own note is kept");
   const seen = await ls(pb, 'handoff.seen');
   check(seen[41] && !seen[42] && seen[45], `seen marks merged by newest change (${JSON.stringify(seen)})`);
@@ -171,6 +181,8 @@ try {
   await pb.waitForSelector('#home:not([hidden])');
   const t40 = await blockText(pb, 40);
   check(t40.split('Synced from phone.').length === 2, 'a second sync does not duplicate the note');
+  const t43 = await blockText(pb, 43);
+  check(t43.split('// ').length === 2 && !t43.includes('Low Na'), `a second sync does not duplicate an edited problem (${t43})`);
 } finally {
   await b.close();
   server.close();

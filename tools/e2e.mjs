@@ -62,6 +62,12 @@ try {
     await new Promise((r) => setTimeout(r, 900));
   };
 
+  // Insert is below the fold, so wait out that hold (a real touch ends it) before tapping.
+  const tapInsert = async () => {
+    await new Promise((r) => setTimeout(r, 900));
+    await page.tap('#insert');
+  };
+
   await tapBed(33);
   await new Promise((r) => setTimeout(r, 300));
   check(await page.evaluate(() => window.scrollY === 0 && document.getElementById('bedTitle').getBoundingClientRect().top >= 0),
@@ -70,7 +76,7 @@ try {
   check(await page.$eval('#prevLine', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'preview shows last body line');
   check(await page.$eval('#summaryText', (e) => e.textContent) === 'HPI: fake history for bed 33.', 'summary shows the first paragraph');
   check(await page.$eval('#sinceEmpty', (e) => !e.hidden), 'since last shift is empty before any entry');
-  check(await page.$eval('#problemsCard', (e) => e.hidden), 'no Problems box without // lines');
+  check(await page.$$eval('#problems li', (e) => e.length) === 0, 'Problems box is empty without // lines');
   // The checklist is folded by default; tapping its title unfolds it (and the phone remembers).
   check(await page.$eval('#checkBody', (e) => e.hidden), 'checklist folded by default');
   await page.$eval('#checkLabel', (e) => e.click());
@@ -81,7 +87,7 @@ try {
   await page.type('#text', 'Extubated, tolerating RA.');
   const preview = await page.$eval('#newLine', (e) => e.textContent);
   check(/^\d{1,2}\/\d{1,2}[DN] Extubated, tolerating RA\.$/.test(preview), `preview line "${preview}"`);
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   check(await page.$eval('#grid .bed[data-bed="33"] .checkmark', (e) => e.textContent) === '2/8', 'grid shows checklist progress');
   check(await page.$$eval('#grid .bed.done', (e) => e.length) === 1, 'bed 33 marked updated');
@@ -110,13 +116,13 @@ try {
   await page.tap('#ovN');
   check(await page.$eval('#tag', (e) => e.textContent) === '10/6N', 'tag override 10/6N');
   await page.type('#text', 'Backfilled note.');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
 
   // Insert then undo on bed 52 (table).
   await tapBed(52);
   await page.type('#text', 'Will be undone');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   check((await page.$eval('#undo', (e) => e.textContent)) === 'Undo (bed 52)', 'undo labelled with bed');
   await page.tap('#undo');
@@ -274,7 +280,7 @@ print('ok')`;
   await page.tap('#addBedSave');
   check(await page.$eval('#bedTitle', (e) => e.textContent) === 'Bed 44', 'new bed 44 opens');
   await page.type('#text', 'Admitted.');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   check(await page.$eval('#missing', (e) => e.hidden), 'bed 44 no longer missing');
   await page.tap('#addBedBtn');
@@ -282,17 +288,41 @@ print('ok')`;
   await page.type('#addBedText', 'Overflow, Test 70F');
   await page.tap('#addBedSave');
   await page.type('#text', 'Boarding in ED.');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   check(await isDone(80), 'bed 80 added and updated');
 
   // A note starting with "//" shows in the Problems box under the summary.
   await tapBed(38);
   await page.type('#text', '// Hyponatremia, on fluid restriction');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   await tapBed(38);
-  check(!(await page.$eval('#problemsCard', (e) => e.hidden)) && await page.$eval('#problems', (e) => e.textContent) === 'Hyponatremia, on fluid restriction', 'Problems box lists // lines');
+  const probs = () => page.$$eval('#problems .text', (es) => es.map((e) => e.textContent).join('|'));
+  check(await probs() === 'Hyponatremia, on fluid restriction', 'Problems box lists // lines');
+  // Add two, edit one, delete one and undo: the document keeps them as "//" lines.
+  const blockTexts = () => page.$$eval('#block .text', (es) => es.map((e) => e.textContent));
+  const editProb = async (i, v) => {
+    await page.$$eval('#problems li', (ls, n) => ls[n].querySelector('button').click(), i);
+    if (v !== undefined) await page.$eval('#problems textarea', (e, t) => { e.value = t; e.dispatchEvent(new Event('input')); }, v);
+  };
+  const probBtn = (t) => page.$$eval('#problems .editRow button', (bs, x) => bs.find((b) => b.textContent === x).click(), t);
+  await page.$eval('#probNew', (e) => e.click());
+  await page.type('#probText', 'SAH, HH3');
+  await page.keyboard.press('Enter');
+  await page.type('#probText', '// Fever');
+  await page.$eval('#probAdd', (e) => e.click());
+  check((await blockTexts()).slice(0, 3).join('|') === 'HPI: fake history for bed 38.|// SAH, HH3|// Fever', 'added problems are // lines under the summary');
+  await editProb(0, 'SAH, HH3, coiled 12/20');
+  await page.screenshot({ path: path.join(dl, 'problems38-edit.png') });
+  await probBtn('Save');
+  check((await blockTexts())[1] === '// SAH, HH3, coiled 12/20', 'edited problem keeps its slashes');
+  await editProb(2, 'Hyponatremia, resolved');
+  await probBtn('Save');
+  check(/^\d+\/\d+[DN] \/\/ Hyponatremia, resolved$/.test((await blockTexts())[3]), 'edited problem keeps its shift tag');
+  await editProb(1);
+  await probBtn('Delete');
+  check(await probs() === 'SAH, HH3, coiled 12/20|Hyponatremia, resolved', 'problem deleted');
   await page.screenshot({ path: path.join(dl, 'problems38.png') });
   await page.tap('#back');
   await page.waitForSelector('#home:not([hidden])');
@@ -384,7 +414,7 @@ print('ok')`;
   check(await page.$eval('#examHist', (e) => e.hidden), 'new patient starts with no earlier exams');
   check(/^Adm \d{1,2}\/\d{1,2} · HD1$/.test(await page.$eval('#admText', (e) => e.textContent)) && await page.$eval('#teamText', (e) => e.textContent) === 'Downgrade team', 'admitting sets today as admission day and clears the team');
   await page.type('#text', 'Admitted to ICU.');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   check(await isDone(39) && !(await isOpen(39)), 'bed 39 occupied and updated');
 
@@ -392,7 +422,7 @@ print('ok')`;
   await tapBed(40);
   check(await page.$eval('#imagingCard', (e) => e.hidden), 'no Imaging box without CT or MR');
   await page.type('#text', 'CT head stable. Off pressors. MRI brain ordered.');
-  await page.tap('#insert');
+  await tapInsert();
   await page.waitForSelector('#home:not([hidden])');
   await tapBed(40);
   const imgs = await page.$$eval('#imaging li', (els) => els.map((e) => e.textContent));
@@ -506,6 +536,10 @@ i = t.index('39 Newadmit, Test 61F'); assert t[i+1].endswith(' Admitted to ICU.'
 assert 'HPI: fake history for bed 39.' not in t
 i = t.index('82 Zoe, Test  46M  synthetic dx 46'); assert t[i+1] == 'HPI: fake history for bed 46.', t[i+1]
 assert not any(x.startswith('46 ') for x in t)
+i = next(i for i, x in enumerate(t) if x.startswith('38 ') and 'Test' in x)
+assert t[i+2] == '// SAH, HH3, coiled 12/20' and t[i+3].endswith(' // Hyponatremia, resolved') and '// Fever' not in t, t[i:i+5]
+r = lambda p: (p.runs[0].font.size, p.runs[0].bold, p.paragraph_format.left_indent)
+assert r(d.paragraphs[i+2]) == r(d.paragraphs[i+1]), 'problem line looks like the text around it'
 print('ok')`;
   check(execFileSync(PY, ['-c', py3, path.join(dl, file3)]).toString().trim() === 'ok', 'refreshed export verified with python-docx');
 
@@ -701,6 +735,18 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   check(await sp.$$eval('#block .line .edit', (e) => e.length) === 0, 'summary not editable as a shift line');
   await spBack();
   check(await sp.$$eval('#grid .bed.done', (e) => e.length) === 0, 'summary edit does not mark the bed updated');
+  // Problems too, and undo takes an added one back.
+  await spBed(34);
+  await sp.$eval('#probNew', (e) => e.click());
+  await sp.type('#probText', 'TBI');
+  await sp.$eval('#probAdd', (e) => e.click());
+  check(await sp.$eval('#problems .text', (e) => e.textContent) === 'TBI', 'problem added to a bed with none');
+  await spBack();
+  check(await sp.$$eval('#grid .bed.done', (e) => e.length) === 0, 'a new problem does not mark the bed updated');
+  await sp.$eval('#undo', (e) => e.click());
+  await spBed(34);
+  check(await sp.$$eval('#problems li', (e) => e.length) === 0, 'undo removes the new problem');
+  await spBack();
   check(await sp.$eval('#undo', (e) => e.textContent) === 'Undo (bed 34)', 'summary edit can be undone');
   await sp.$eval('#export', (e) => e.click());
   await sp.waitForSelector('#review:not([hidden])');

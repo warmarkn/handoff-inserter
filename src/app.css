@@ -298,6 +298,18 @@ button.od-item { width: 100%; text-align: left; min-height: 48px; }
 /* problems: lines starting with // */
 .problems { margin: 6px 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
 .problems li { overflow-wrap: anywhere; }
+#problems { list-style: none; padding-left: 0; }
+#problems li { display: flex; align-items: baseline; gap: 8px; }
+#problems li.open { display: block; }
+#problems .text { flex: 1; min-width: 0; white-space: pre-wrap; }
+.problemsCard { padding-top: 6px; padding-bottom: 6px; }
+.problemsCard .remAdd { margin-bottom: 6px; }
+.problemsCard .remAdd input { flex: 1; min-width: 0; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+#problems .editor textarea { min-height: 72px; font-size: 16px; }
+#problems .editRow { display: flex; gap: 8px; margin-top: 6px; }
+#problems .editRow button { flex: 1; }
+.remAdd[hidden] { display: none; }
+#problems:empty { display: none; }
 /* collapsible daily checklist */
 button.collapse { font-size: 13px; font-weight: 600; text-transform: inherit; color: var(--muted); padding: 6px 0; text-align: left; }
 button.collapse::before { content: '▸ '; }
