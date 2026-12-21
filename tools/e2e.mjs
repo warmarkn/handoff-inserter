@@ -313,6 +313,26 @@ print('ok')`;
   await page.$eval('#examToNote', (e) => e.click());
   check(await page.$eval('#text', (e) => e.value) === 'Exam: GCS 14, PERRL, follows commands x4.', 'exam added to the note box');
   await page.$eval('#text', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  check(await page.$eval('#examHist', (e) => e.hidden), 'no earlier exams yet');
+  // Make the saved exam a day old, then save today's: yesterday's goes into the history.
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('handoff.exam'));
+    all['39'].examAt -= 24 * 3600 * 1000;
+    localStorage.setItem('handoff.exam', JSON.stringify(all));
+  });
+  const saveExamText = async (t) => {
+    await page.$eval('#examEdit', (e) => e.click());
+    await page.$eval('#examInput', (e, v) => { e.value = v; }, t);
+    await page.$eval('#examSave', (e) => e.click());
+  };
+  await saveExamText('GCS 15, PERRL, full strength x4.');
+  check(await page.$eval('#examText', (e) => e.textContent) === 'GCS 15, PERRL, full strength x4.', 'new exam shown');
+  check(!(await page.$eval('#examHist', (e) => e.hidden)) && await page.$eval('#examHistCount', (e) => e.textContent) === 'Earlier exams (1)', 'earlier exam kept');
+  check(await page.$eval('#examHistList li p', (e) => e.textContent) === 'GCS 14, PERRL, follows commands x4.', 'earlier exam text shown');
+  check(/^\d{1,2}\/\d{1,2}[DN] · \d{1,2}\/\d{1,2} \d\d:\d\d$/.test(await page.$eval('#examHistList li .label', (e) => e.textContent)), 'earlier exam dated with its shift');
+  await saveExamText('GCS 15, PERRL, full strength x4, no drift.');
+  check(await page.$eval('#examHistCount', (e) => e.textContent) === 'Earlier exams (1)', 'a second save in the same shift replaces, not adds');
+  await page.$eval('#examHist', (e) => { e.open = true; });
   check(await page.$eval('#admText', (e) => e.textContent) === 'Admit day' && await page.$eval('#teamText', (e) => e.textContent) === 'Downgrade team', 'admit day and team unset');
   await page.$eval('#admDate', (e) => {
     const d = new Date(); d.setDate(d.getDate() - 2);
@@ -361,6 +381,7 @@ print('ok')`;
   check(await page.$eval('#bedLine', (e) => e.textContent) === '39 Newadmit, Test 61F', 'admitted patient opens in bed 39');
   check((await blockText()).length === 0, 'the old patient\'s lines are gone');
   check(await page.$eval('#examText', (e) => e.textContent) === 'No exam saved yet.' && await page.$eval('#evdToggle', (e) => e.getAttribute('aria-pressed')) === 'false', 'new patient starts with no exam or drains');
+  check(await page.$eval('#examHist', (e) => e.hidden), 'new patient starts with no earlier exams');
   check(/^Adm \d{1,2}\/\d{1,2} · HD1$/.test(await page.$eval('#admText', (e) => e.textContent)) && await page.$eval('#teamText', (e) => e.textContent) === 'Downgrade team', 'admitting sets today as admission day and clears the team');
   await page.type('#text', 'Admitted to ICU.');
   await page.tap('#insert');
