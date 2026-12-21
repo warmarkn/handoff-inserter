@@ -53,6 +53,13 @@
     <div class="seg view-seg" role="group" aria-label="Which beds">
       <button id="view-side1"></button><button id="view-side2"></button><button id="view-consults"></button><button id="view-nights"></button>
     </div>
+    <div class="sortRow">
+      <span class="note">Order</span>
+      <div class="seg sort-seg" role="group" aria-label="Order of beds">
+        <button id="sort-bed"></button><button id="sort-acuity"></button><button id="sort-round"></button>
+      </div>
+      <button class="link small" id="roundEdit" hidden>Edit order</button>
+    </div>
     <div class="candy" id="candy" role="progressbar" aria-valuemin="0" aria-valuemax="16">
       <div class="candyHead"><span id="candyText"></span></div>
       <div class="candyTrack"><div class="candyFill" id="candyFill"></div></div>
@@ -61,7 +68,7 @@
     <p class="note" id="viewEmpty" hidden></p>
     <div class="grid" id="grid"></div>
     <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
-    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, or to discharge the patient. Tap an open bed to admit.</p>
+    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, to set acuity, or to move or discharge the patient. Tap an open bed to admit.</p>
     <div class="missing" id="missing" hidden>
       <h2>Not found in document</h2>
       <div class="chips" id="missingChips"></div>
@@ -87,6 +94,10 @@
   <header>
     <button class="link" id="back">‹ Beds</button>
     <h1 id="bedTitle"></h1>
+    <label class="metaBtn unset" id="acuBtn"><span id="acuText">Acuity</span>
+        <select id="acuSel" aria-label="Acuity">
+          <option value="">Not set</option><option value="1">High</option><option value="2">Medium</option><option value="3">Low</option>
+      </select></label>
     <div class="seg nav" role="group" aria-label="Other beds">
       <button id="bedPrev" aria-label="Previous bed">‹</button>
       <button id="bedNext" aria-label="Next bed">›</button>
@@ -114,6 +125,10 @@
   <div class="card problemsCard" id="problemsCard" hidden>
     <div class="label note">Problems</div>
     <ul class="problems" id="problems"></ul>
+  </div>
+  <div class="card imagingCard" id="imagingCard" hidden>
+    <div class="label note">Imaging</div>
+    <ul class="problems imaging" id="imaging"></ul>
   </div>
   <div class="card sinceCard">
     <div class="label note" id="sinceLabel">Since last shift</div>
@@ -155,6 +170,16 @@
   <div class="markRow">
     <button id="seenToggle" aria-pressed="false">Mark seen</button>
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
+  </div>
+
+  <div class="card" id="taskCard">
+    <div class="label note" id="taskLabel">Tasks</div>
+    <ul class="tasks" id="taskList"></ul>
+    <div class="remAdd">
+      <input type="text" id="taskText" placeholder="e.g. Follow up MRI read" autocapitalize="sentences" aria-label="New task">
+      <button id="taskAdd">Add</button>
+    </div>
+    <p class="note examFoot">Tasks carry over from shift to shift until you tick them. Kept on this phone for this patient.</p>
   </div>
 
   <div class="card examCard" id="examCard">
@@ -209,6 +234,7 @@
     <ol class="block" id="block"></ol>
     <p class="note" style="margin:8px 0 0">Lines from this shift (marked) can be edited or deleted. Older lines are read-only.</p>
   </div>
+  <button id="moveBed" class="big">Move to another bed</button>
   <button id="discharge" class="big danger">Discharge patient</button>
 </section>
 
@@ -268,9 +294,29 @@
       <button id="menuSigned" class="big"></button>
     </div>
     <button id="menuEmpty" class="big"></button>
+    <div class="menuRow acuRow" role="group" aria-label="Acuity">
+      <button id="menuAcu1" class="big acuOpt acu1">High</button>
+      <button id="menuAcu2" class="big acuOpt acu2">Medium</button>
+      <button id="menuAcu3" class="big acuOpt acu3">Low</button>
+    </div>
+    <button id="menuMove" class="big">Move to another bed</button>
     <button id="menuOpen" class="big">Open bed</button>
     <button id="menuDischarge" class="big danger">Discharge patient</button>
     <button id="menuCancel" class="big">Cancel</button>
+  </div>
+</div>
+
+<div class="sheet" id="roundSheet" hidden>
+  <div class="sheet-body" role="dialog" aria-labelledby="roundTitle">
+    <h2 id="roundTitle">Rounding order</h2>
+    <p class="note">Drag a bed by ≡, or use the arrows. Insert &amp; next and ‹ › follow this order.</p>
+    <ol class="roundList" id="roundList"></ol>
+    <div class="menuRow">
+      <button id="roundAcuity" class="big">Sort by acuity</button>
+      <button id="roundReset" class="big">Bed order</button>
+    </div>
+    <button id="roundSave" class="big primary">Save</button>
+    <button id="roundCancel" class="big">Cancel</button>
   </div>
 </div>
 

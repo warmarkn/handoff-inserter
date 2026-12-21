@@ -427,6 +427,52 @@ export function restoreBed(rec) {
   }
 }
 
+// Move a patient to another bed: a new bed line `line` (starting with the new number `to`) at
+// its place in order, formatted and divided like an admission (insertBed), with copies of the
+// patient's lines under it (formatting kept), then the old block taken out like a discharge.
+// Returns a record for unmoveBed (undo).
+const UNWRAP = ['ins', 'moveTo'];
+const DROP = ['sectPr', 'pPrChange', 'rPrChange', 'del', 'moveFrom'];
+function cleanCopy(p) {
+  const c = p.cloneNode(true);
+  for (const local of DROP) {
+    const found = c.getElementsByTagNameNS(W, local);
+    for (let i = found.length - 1; i >= 0; i--) found[i].parentNode.removeChild(found[i]);
+  }
+  for (const local of UNWRAP) {
+    const found = c.getElementsByTagNameNS(W, local);
+    for (let i = found.length - 1; i >= 0; i--) {
+      const el = found[i];
+      while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+      el.parentNode.removeChild(el);
+    }
+  }
+  return c;
+}
+
+export function moveBed(doc, scan, from, to, line) {
+  const b = scan.beds.find((x) => x.bed === from);
+  if (!b) throw new Error(`Bed ${from} not found`);
+  if (scan.beds.some((x) => x.bed === to)) throw new Error(`Bed ${to} already has a patient.`);
+  // The block's paragraphs from the line under the bed line to its last non-empty line.
+  const stop = scan.paras.indexOf(anchorFor(scan, from).para);
+  const src = scan.paras.slice(b.index + 1, stop + 1);
+  const inSrc = new Set(src);
+  const nested = (p) => { for (let a = p.parentNode; a; a = a.parentNode) if (inSrc.has(a)) return true; return false; };
+  const copies = src.filter((p) => !nested(p)).map(cleanCopy);
+  const node = insertBed(doc, scan, to, line);
+  let at = node;
+  for (const c of copies) { at.parentNode.insertBefore(c, at.nextSibling); at = c; }
+  const gone = dischargeBed(doc, scan, from);
+  return { node, copies, gone };
+}
+
+export function unmoveBed(rec) {
+  restoreBed(rec.gone);
+  for (const c of rec.copies) if (c.parentNode) c.parentNode.removeChild(c);
+  removeBed(rec.node);
+}
+
 // Work out how one saved change applies to a different (newer) copy of the document,
 // e.g. after a colleague edited the shared file. Paragraph indexes shift between copies,
 // so lines are matched by bed and exact text. `used` holds paragraphs that earlier changes
@@ -443,12 +489,21 @@ export function restoreBed(rec) {
 // another patient. Ops saved before bedLine existed are matched by bed number alone.
 // An applied discharge gets `count` updated to the lines it now removes.
 export function resolveOp(scan, op, used = new Set(), ahead = []) {
+  if (op.kind === 'move') {
+    // { bed: from, to, prev: old bed line, line: new bed line }
+    const src = scan.beds.find((x) => x.bed === op.bed);
+    const dst = scan.beds.find((x) => x.bed === op.to);
+    if (dst && paraText(dst.para) === op.line && (!src || paraText(src.para) !== op.prev)) return { status: 'present', para: dst.para };
+    if (!src || paraText(src.para) !== op.prev) return { status: 'failed', reason: `bed ${op.bed} has a different patient in the newer copy, so the move to bed ${op.to} was not made` };
+    if (dst) return { status: 'failed', reason: `bed ${op.to} already has a patient in the newer copy, so ${op.prev} was not moved there` };
+    return { status: 'apply', op };
+  }
   if (op.kind === 'discharge') {
     const b = scan.beds.find((x) => x.bed === op.bed);
     if (!b) return { status: 'present', para: null };
     const text = paraText(b.para);
     if (text === op.line) return { status: 'apply', op: { ...op, count: blockLines(scan, op.bed).length } };
-    if (ahead.some((o) => o.kind === 'bed' && o.bed === op.bed && o.line === text)) return { status: 'present', para: null };
+    if (ahead.some((o) => (o.kind === 'bed' && o.bed === op.bed || o.kind === 'move' && o.to === op.bed) && o.line === text)) return { status: 'present', para: null };
     return { status: 'failed', reason: `bed ${op.bed} has a different patient in the newer copy` };
   }
   if (op.kind === 'bed') {

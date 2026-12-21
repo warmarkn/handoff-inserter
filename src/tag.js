@@ -76,3 +76,25 @@ export function liveMarkTags(now = new Date(), graceHours = MARK_GRACE_HOURS) {
   }
   return tags;
 }
+
+// Imaging: every sentence in a bed's lines that mentions a CT or MR study, with the shift tag
+// of the entry it was written in (an untagged line takes the tag of the tagged line above it;
+// lines before the first tag, such as the summary, have none). Matches CT, MRI and MRA as
+// whole words, plus CTA, CTP, CTV, CTH and MRV, in any case. The tag and any "//" are dropped
+// from the sentence. In document order, so oldest first.
+const IMAGING_RE = /\b(?:CT[AHPV]?|MR[AIV])\b/i;
+export function imagingLines(lines) {
+  const out = [];
+  let tag = null;
+  for (const l of lines) {
+    const t = lineTag(l.text);
+    if (t) tag = t;
+    const body = (t ? l.text.slice(t.length) : l.text).replace(/^[\s:.,-]+/, '');
+    // Sentence ends: . ! ? or ; followed by a space. "s/p" and "12/18" have no space, so stay whole.
+    for (const s of body.split(/(?<=[.!?;])\s+/)) {
+      const text = s.replace(/^\s*(?:\/\/\s*)?/, '').trim();
+      if (text && IMAGING_RE.test(text)) out.push({ tag, text });
+    }
+  }
+  return out;
+}

@@ -64,3 +64,20 @@ test('marks stay live for 6 hours after their shift ends', () => {
   assert.deepEqual(liveMarkTags(at(2026, 12, 14, 11, 59)), ['12/14D', '12/13N']);
   assert.deepEqual(liveMarkTags(at(2027, 1, 1, 7)), ['1/1D', '12/31N']);
 });
+
+test('imagingLines picks CT / MRI / MRA sentences with the tag of their entry', async () => {
+  const { imagingLines } = await import('../src/tag.js');
+  const lines = [
+    'HPI: 60M fall, CT head 12/18 with small SDH. Admitted to NSICU.',
+    '12/19D Stable. MRI brain: no new infarct; EEG negative.',
+    'Plan repeat CTA tomorrow.',
+    '12/20N Extubated. Octreotide started. // Mra neck pending',
+    '12/21D No imaging today.',
+  ].map((text) => ({ text }));
+  assert.deepEqual(imagingLines(lines), [
+    { tag: null, text: 'HPI: 60M fall, CT head 12/18 with small SDH.' },
+    { tag: '12/19D', text: 'MRI brain: no new infarct;' },
+    { tag: '12/19D', text: 'Plan repeat CTA tomorrow.' },
+    { tag: '12/20N', text: 'Mra neck pending' },
+  ]);
+});
