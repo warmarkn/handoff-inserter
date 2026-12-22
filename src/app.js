@@ -443,6 +443,12 @@ function setNote(bed, v) {
   setMarked(LS_PENDED, bed, v === 'pended');
   setMarked(LS_SIGNED, bed, v === 'signed');
 }
+// Day team only: the night team already wrote this patient's note. A shift mark like the ones
+// above, separate from pended / signed. Not offered or shown while your shift is a night.
+const LS_NIGHT_NOTE = 'handoff.nightNote';
+const onDays = () => baseShift().letter === 'D';
+const hasNightNote = (bed) => onDays() && marked(LS_NIGHT_NOTE, bed);
+const setNightNote = (bed, on) => setMarked(LS_NIGHT_NOTE, bed, on);
 
 // Daily checklist: the items (editable, like quick phrases) and, per bed, the items ticked
 // this shift: { bed: { tag, done: [item] } }. Phone only, never written to the document;
@@ -580,6 +586,10 @@ function renderHome() {
   const pended = notes.filter((v) => v === 'pended').length, signed = notes.filter((v) => v === 'signed').length;
   if (pended) $('summary').append(pill('pended', `${pended} note${pended === 1 ? '' : 's'} pended`));
   if (signed) $('summary').append(pill('signed', `${signed} note${signed === 1 ? '' : 's'} signed`));
+  const nightNotes = beds.filter(hasNightNote).length;
+  if (nightNotes) $('summary').append(pill('night', `🌙 ${nightNotes} night note${nightNotes === 1 ? '' : 's'}`));
+  const floor = beds.filter(hasFloor).length;
+  if (floor) $('summary').append(pill('floor', `${floor} with floor orders`));
   const typed = pendingDrafts().length;
   if (typed) $('summary').append(pill('todo', `${typed} typed, not inserted`));
   const drains = beds.filter((b) => drainLabel(examFor(b))).length;
@@ -623,6 +633,22 @@ function renderHome() {
       nm.textContent = note === 'signed' ? 'S' : 'P';
       nm.title = `Note ${note}`;
       btn.append(nm);
+    }
+    // Floor orders and night team note: a row of tags under the bed number.
+    const floorB = hasFloor(b), nightB = hasNightNote(b);
+    if (floorB || nightB) {
+      const row = document.createElement('span');
+      row.className = 'tags';
+      for (const [on, cls, text, label] of [[floorB, 'floormark', 'FLOOR', 'floor orders'], [nightB, 'nightmark', '🌙', 'note written by the night team']]) {
+        if (!on) continue;
+        const t = document.createElement('span');
+        t.className = cls;
+        t.textContent = text;
+        row.append(t);
+        btn.setAttribute('aria-label', `${btn.getAttribute('aria-label')}, ${label}`);
+      }
+      btn.append(row);
+      btn.classList.add('tagged');
     }
     const nt = ticked(b).length, nc = checklist().length;
     if (nt) {
@@ -737,6 +763,11 @@ function openBedMenu(bed) {
   $('menuSigned').textContent = note === 'signed' ? '✓ Note signed (tap to clear)' : 'Note signed';
   $('menuPended').setAttribute('aria-pressed', note === 'pended');
   $('menuSigned').setAttribute('aria-pressed', note === 'signed');
+  $('menuFloor').textContent = hasFloor(bed) ? '✓ Floor orders' : 'Floor orders';
+  $('menuFloor').setAttribute('aria-pressed', hasFloor(bed));
+  $('menuNight').hidden = !onDays();
+  $('menuNight').textContent = hasNightNote(bed) ? '✓ Night team note' : 'Night team note';
+  $('menuNight').setAttribute('aria-pressed', hasNightNote(bed));
   $('menuEmpty').hidden = ownLines(bed).length > 0 && !isEmptyBed(bed);
   for (const n of [1, 2, 3]) $(`menuAcu${n}`).setAttribute('aria-pressed', String(acuityOf(bed) === n));
   $('bedMenu').hidden = false;
@@ -869,6 +900,12 @@ function renderEmpty() {
   $('emptyToggle').hidden = has && !empty;
   $('emptyToggle').textContent = empty ? '✓ Empty (undo)' : 'Empty this shift';
   $('emptyToggle').setAttribute('aria-pressed', empty);
+  const floor = hasFloor(currentBed), night = hasNightNote(currentBed);
+  $('floorToggle').textContent = floor ? '✓ Floor orders' : 'Floor orders';
+  $('floorToggle').setAttribute('aria-pressed', floor);
+  $('nightToggle').hidden = !onDays();
+  $('nightToggle').textContent = night ? '✓ Night team note' : 'Night team note';
+  $('nightToggle').setAttribute('aria-pressed', night);
 }
 
 // The first paragraph under the bed line is usually the patient summary: show it at the
@@ -1203,10 +1240,11 @@ $('addBedSave').onclick = () => {
     undoLast();
     return err(`Bed ${bed} could not be placed in order. Check the bed numbers in the document.`);
   }
-  // A new patient: drop the last patient's draft and seen / note / empty marks for this bed.
+  // A new patient: drop the last patient's draft and seen / note / night note / empty marks for this bed.
   delete S.drafts[bed];
   setSeen(bed, false);
   setNote(bed, null);
+  setNightNote(bed, false);
   setEmptyBed(bed, false);
   setTicked(bed, []);
   writeRems(readRems().filter((r) => r.bed !== bed));
@@ -1649,6 +1687,7 @@ $('clearAll').onclick = () => run(async () => {
   writeLS(LS_SEEN, {});
   writeLS(LS_PENDED, {});
   writeLS(LS_SIGNED, {});
+  writeLS(LS_NIGHT_NOTE, {});
   writeRems([]);
   await clearSaved();
   await renderStart();
@@ -1723,11 +1762,15 @@ $('emptyToggle').onclick = () => {
 };
 
 $('seenToggle').onclick = () => { setSeen(currentBed, !isSeen(currentBed)); renderEmpty(); };
+$('floorToggle').onclick = () => { setFloor(currentBed, !hasFloor(currentBed)); renderEmpty(); };
+$('nightToggle').onclick = () => { setNightNote(currentBed, !hasNightNote(currentBed)); renderEmpty(); };
 
 $('menuSeen').onclick = () => { setSeen(menuBed, !isSeen(menuBed)); closeBedMenu(); renderHome(); };
 $('menuEmpty').onclick = () => { setEmptyBed(menuBed, !isEmptyBed(menuBed)); closeBedMenu(); renderHome(); };
 $('menuPended').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'pended' ? null : 'pended'); closeBedMenu(); renderHome(); };
 $('menuSigned').onclick = () => { setNote(menuBed, noteStatus(menuBed) === 'signed' ? null : 'signed'); closeBedMenu(); renderHome(); };
+$('menuFloor').onclick = () => { setFloor(menuBed, !hasFloor(menuBed)); closeBedMenu(); renderHome(); };
+$('menuNight').onclick = () => { setNightNote(menuBed, !hasNightNote(menuBed)); closeBedMenu(); renderHome(); };
 $('menuOpen').onclick = () => { const b = menuBed; closeBedMenu(); openBed(b); };
 $('menuDischarge').onclick = () => { const b = menuBed; closeBedMenu(); discharge(b); };
 $('discharge').onclick = () => discharge(currentBed);
@@ -1933,11 +1976,15 @@ function setExam(bed, patch) {
   if (!patch) delete all[bed];
   else {
     const e = { ...(examFor(bed) || {}), ...patch, who: patientKey(bed) };
-    if (!e.exam && !(e.examHist && e.examHist.length) && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
+    if (!e.exam && !(e.examHist && e.examHist.length) && !e.evd && !e.ld && !e.drain && !e.adm && !e.team && !e.acu && !e.floor && !(e.tasks && e.tasks.length)) delete all[bed]; else all[bed] = e;
   }
   writeLS(LS_EXAM, all);
   noteActivity();
 }
+// Floor (transfer) orders are in. Per patient, so it stays from shift to shift until cleared
+// or a new patient is admitted.
+const hasFloor = (bed) => !!(examFor(bed) || {}).floor;
+const setFloor = (bed, on) => setExam(bed, { floor: !!on });
 const drainLabel = (e) => (e ? [e.evd && 'EVD', e.ld && 'LD'].filter(Boolean).join('+') : '');
 const stamp = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`; };
 
@@ -2232,7 +2279,7 @@ $('taskText').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); 
 // `to` from an earlier patient is dropped.
 function movePhoneData(from, to) {
   const mv = (o) => { if (from in o) o[to] = o[from]; else delete o[to]; delete o[from]; return o; };
-  for (const k of [LS_SEEN, LS_EMPTY, LS_PENDED, LS_SIGNED, LS_CHECKS, LS_EXAM]) writeLS(k, mv(readLS(k, {})));
+  for (const k of [LS_SEEN, LS_EMPTY, LS_PENDED, LS_SIGNED, LS_NIGHT_NOTE, LS_CHECKS, LS_EXAM]) writeLS(k, mv(readLS(k, {})));
   writeRems(readRems().filter((r) => r.bed !== to).map((r) => (r.bed === from ? { ...r, bed: to } : r)));
   mv(S.drafts);
   save();

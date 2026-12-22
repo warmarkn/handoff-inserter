@@ -849,6 +849,54 @@ print('ok')`, savedPath]).toString().trim() === 'ok', 'OneDrive file replaced wi
   await sp.waitForSelector('#home:not([hidden])');
   check(await sp.$eval('#candyText', (e) => e.textContent) === '🍬 2/16 (1 seen, 1 signed)', 'seen and signed earn 2 candies');
   check(await sp.$eval('#candyFill', (e) => e.style.width) === '12.5%', 'candy bar fills 2/16');
+
+  // Floor orders (per patient) and night team note (day shift only), on the bed screen,
+  // in the hold menu and on the grid. It is 12/15 07:05, a day shift.
+  const spText = (sel) => sp.$eval(sel, (e) => e.textContent);
+  const spTags = (n) => sp.$$eval(`#grid .bed[data-bed="${n}"] .tags > *`, (els) => els.map((e) => e.textContent).join(' '));
+  await spBed(42);
+  await sp.$eval('#floorToggle', (e) => e.click());
+  await sp.$eval('#nightToggle', (e) => e.click());
+  check(await spText('#floorToggle') === '✓ Floor orders' && await spText('#nightToggle') === '✓ Night team note', 'bed screen shows both marks on');
+  await spBack();
+  check(await spTags(42) === 'FLOOR 🌙', 'grid shows floor orders and night note');
+  check(await sp.$eval('#grid .bed[data-bed="42"]', (e) => !e.classList.contains('done') && /floor orders, note written by the night team/.test(e.getAttribute('aria-label'))), 'marks are read out and do not count as an update');
+  check(/1 night note(?!s)/.test(await spText('#summary')) && /1 with floor orders/.test(await spText('#summary')), 'summary counts both');
+  check((await spText('#candyText')).startsWith('🍬 2/16'), 'a night note earns no candy');
+  await spHold(43);
+  await sp.$eval('#menuFloor', (e) => e.click());
+  await spHold(43);
+  await sp.$eval('#menuNight', (e) => e.click());
+  check(await spTags(43) === 'FLOOR 🌙', 'both can be set from the hold menu');
+  await spHold(43);
+  await sp.$eval('#menuFloor', (e) => e.click());
+  check(await spTags(43) === '🌙', 'floor orders cleared from the hold menu');
+  // On nights the night note is neither shown nor offered; floor orders stay.
+  await setClock('2026-12-15T19:00:00');
+  await spBed(42);
+  check(!(await sp.$eval('#nightToggle', (e) => e.hidden)), 'a day doctor staying late keeps the night note mark');
+  await sp.$$eval('#shiftAskBed button', (bs) => bs.find((b) => b.textContent.startsWith('Switch')).click());
+  check(await sp.$eval('#nightToggle', (e) => e.hidden), 'no night note button on a night shift');
+  await spBack();
+  check(await spTags(42) === 'FLOOR' && await spTags(43) === '', 'on nights only floor orders show');
+  await spHold(42);
+  check(await sp.$eval('#menuNight', (e) => e.hidden), 'no night note in the hold menu on a night shift');
+  await sp.$eval('#menuCancel', (e) => e.click());
+  await setClock('2026-12-16T13:00:00');
+  await spBed(41);
+  await spBack();
+  check(await spTags(42) === 'FLOOR', 'next day: floor orders carry over, the night note has lapsed');
+  // A new patient in the bed starts without either mark.
+  await spHold(42);
+  await sp.$eval('#menuNight', (e) => e.click());
+  await spHold(42);
+  await sp.$eval('#menuDischarge', (e) => e.click());
+  await sp.$eval('#grid .bed.open[data-bed="42"]', (e) => e.click());
+  await sp.$eval('#addBedText', (e) => { e.value = 'Nextpatient, Test 61F'; });
+  await sp.$eval('#addBedSave', (e) => e.click());
+  await sp.waitForSelector('#bed:not([hidden])');
+  await spBack();
+  check(await spTags(42) === '', 'a new admit clears both marks');
   await ctx2.close();
 
   // A note typed but never inserted is flagged before export and can be put in from the review.
