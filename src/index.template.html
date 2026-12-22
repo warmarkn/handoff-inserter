@@ -68,7 +68,7 @@
     <p class="note" id="viewEmpty" hidden></p>
     <div class="grid" id="grid"></div>
     <button id="addBedBtn" class="big" style="margin-top:12px">+ Admit patient</button>
-    <p class="note">Hold a bed to mark it seen, note pended or signed, or empty, to set acuity, or to move or discharge the patient. Tap an open bed to admit.</p>
+    <p class="note">Hold a bed to mark it seen, note pended or signed, floor orders, night team note, or empty, to set acuity, or to move or discharge the patient. Tap an open bed to admit.</p>
     <div class="missing" id="missing" hidden>
       <h2>Not found in document</h2>
       <div class="chips" id="missingChips"></div>
@@ -176,6 +176,10 @@
     <button id="seenToggle" aria-pressed="false">Mark seen</button>
     <button id="emptyToggle" aria-pressed="false">Empty this shift</button>
   </div>
+  <div class="markRow">
+    <button id="floorToggle" aria-pressed="false">Floor orders</button>
+    <button id="nightToggle" aria-pressed="false">Night team note</button>
+  </div>
 
   <div class="card" id="taskCard">
     <div class="label note" id="taskLabel">Tasks</div>
@@ -272,7 +276,7 @@
     <h1>Sync with phone or laptop</h1>
   </header>
   <div id="syncChoose">
-    <p class="note">Brings your notes and phone-only data (seen, pended and signed marks, checklist ticks, exam and drains, tasks, acuity, rounding order, reminders) from one device to the other. Nothing goes over the internet: one device shows QR codes, the other reads them with its camera.</p>
+    <p class="note">Brings your notes and phone-only data (seen, pended, signed, night note and floor orders marks, checklist ticks, exam and drains, tasks, acuity, rounding order, reminders) from one device to the other. Nothing goes over the internet: one device shows QR codes, the other reads them with its camera.</p>
     <button id="syncSend" class="big primary">Send from this device</button>
     <button id="syncRecv" class="big">Receive on this device</button>
     <p class="note">Open the same handoff on both devices first. Receiving adds the other device's changes to yours: lines you wrote here stay, and for marks, exam, tasks and the rest the newer change wins.</p>
@@ -341,6 +345,10 @@
     <div class="menuRow">
       <button id="menuPended" class="big"></button>
       <button id="menuSigned" class="big"></button>
+    </div>
+    <div class="menuRow">
+      <button id="menuFloor" class="big"></button>
+      <button id="menuNight" class="big"></button>
     </div>
     <button id="menuEmpty" class="big"></button>
     <div class="menuRow acuRow" role="group" aria-label="Acuity">

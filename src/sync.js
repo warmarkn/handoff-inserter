@@ -155,6 +155,7 @@ export const SYNC_KEYS = {
   'handoff.empty': 'map',
   'handoff.pended': 'map',
   'handoff.signed': 'map',
+  'handoff.nightNote': 'map',
   'handoff.checks': 'map',
   'handoff.exam': 'map',
   'handoff.reminders': 'list',

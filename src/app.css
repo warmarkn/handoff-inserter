@@ -336,7 +336,7 @@ button.collapse[aria-expanded=true]::before { content: '▾ '; }
 .sortRow .seg { flex: 1; display: flex; }
 .sortRow .seg button { flex: 1; min-width: 0; font-size: 14px; }
 .roundList { list-style: none; padding: 0; margin: 8px 0; max-height: 42vh; overflow-y: auto; }
-#roundSheet .sheet-body { max-height: 100%; overflow-y: auto; box-sizing: border-box; }
+#roundSheet .sheet-body, #bedMenu .sheet-body { max-height: 100%; overflow-y: auto; box-sizing: border-box; }
 .roundRow { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); background: var(--card); }
 .roundRow.dragging { opacity: .7; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .roundRow .handle { font-size: 22px; padding: 4px 10px; color: var(--muted); touch-action: none; cursor: grab; }
@@ -367,3 +367,16 @@ header .metaBtn { flex-shrink: 0; }
 .reviewDrafts .todo-warn { margin: 0 0 8px; }
 .reviewDrafts ul { list-style: none; margin: 0 0 10px; padding: 0; }
 .reviewDrafts li { padding: 6px 0; overflow-wrap: anywhere; }
+
+/* floor orders and night team note: tags under the bed number */
+:root { --floor: #0369a1; --night: #4338ca; }
+@media (prefers-color-scheme: dark) { :root { --floor: #7dd3fc; --night: #a5b4fc; } }
+.bed.tagged { padding-top: 16px; padding-bottom: 17px; line-height: 1.1; }
+.bed .tags { display: flex; justify-content: center; align-items: center; gap: 3px; margin-top: 2px; font-size: 9px; font-weight: 800; line-height: 1.2; }
+.bed .floormark { padding: 1px 3px; border-radius: 3px; color: var(--card); background: var(--floor); }
+.bed .nightmark { font-size: 11px; }
+.pill.floor { background: var(--card); color: var(--floor); box-shadow: inset 0 0 0 1.5px var(--floor); }
+.pill.night { background: var(--card); color: var(--night); box-shadow: inset 0 0 0 1.5px var(--night); }
+.markRow + .markRow { margin-top: -4px; }
+#floorToggle[aria-pressed=true] { color: var(--floor); border-color: var(--floor); }
+#nightToggle[aria-pressed=true] { color: var(--night); border-color: var(--night); }
